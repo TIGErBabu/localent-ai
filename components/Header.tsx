@@ -6,7 +6,7 @@ import { db } from "@/lib/store";
 export default async function Header() {
   const user = await getSessionUser();
   const unread = user ? db().notifications.filter((x) => x.userId === user.id && !x.read).length : 0;
-  const dash = user?.role === "ADMIN" ? "/admin" : user?.role === "PRO" ? "/dashboard/pro" : "/dashboard/customer";
+  const dash = user?.role === "ADMIN" ? "/admin" : user?.role === "PRO" ? "/dashboard/pro" : user?.role === "TALENT" ? "/dashboard/talent" : "/dashboard/customer";
   return (
     <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4">
@@ -16,6 +16,7 @@ export default async function Header() {
         </Link>
         <nav className="hidden items-center gap-5 text-sm font-medium text-slate-600 md:flex">
           <Link href="/directory" className="hover:text-trust">Find a pro</Link>
+          <Link href="/talent" className="hover:text-trust">Find talent</Link>
           <Link href="/services/plumbing" className="hover:text-trust">Plumbing</Link>
           <Link href="/services/electrical" className="hover:text-trust">Electrical</Link>
           <Link href="/services/handyman" className="hover:text-trust">Handyman</Link>

@@ -10,6 +10,8 @@ const DEMO_ACCOUNTS: { email: string; label: string; detail: string }[] = [
   { email: "maya@localent.demo", label: "Customer", detail: "Maya Chen — jobs, bids & escrow payments" },
   { email: "flowright@localent.demo", label: "Verified Pro", detail: "FlowRight Plumbing LLC — Verified Pro tier" },
   { email: "handyworks@localent.demo", label: "Pro", detail: "HandyWorks Co. — ID-checked pro" },
+  { email: "dev@localent.demo", label: "Talent", detail: "Alex Morgan — software developer, resume on file" },
+  { email: "data@localent.demo", label: "Talent", detail: "Riley Chen — data analyst" },
 ];
 
 export default async function LoginPage({
@@ -56,6 +58,8 @@ export default async function LoginPage({
           <Link href="/register/customer" className="font-semibold text-trust hover:underline">Post a job</Link>
           {" · "}
           <Link href="/register/pro" className="font-semibold text-trust hover:underline">Join as a pro</Link>
+          {" · "}
+          <Link href="/register/talent" className="font-semibold text-trust hover:underline">Join as talent</Link>
         </p>
       </section>
 

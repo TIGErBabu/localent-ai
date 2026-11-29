@@ -51,3 +51,42 @@ export function maskContacts(text: string): { text: string; flagged: boolean } {
 }
 export function roundCoord(n: number): number { return Math.round(n * 100) / 100; } // ~0.5mi public rounding
 export function slugify(s: string): string { return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, ""); }
+
+// ─── Regional search (Phase A, scope doc Nov 29) ────────────────────────────
+// Launch stays Gainesville-only, but geography is a filter, not a wall:
+// the default view is Gainesville and the user can widen it. Pro/talent
+// profiles already store lat/lng, so every scope is a distance or
+// bounding-box check against the Gainesville centre.
+export const GAINESVILLE_CENTER = { lat: 29.6516, lng: -82.3248 };
+export type SearchScope = "gainesville" | "25" | "50" | "ncfl" | "florida";
+export const SEARCH_SCOPES: { value: SearchScope; label: string }[] = [
+  { value: "gainesville", label: "Gainesville" },
+  { value: "25", label: "Within 25 miles" },
+  { value: "50", label: "Within 50 miles" },
+  { value: "ncfl", label: "North Central Florida" },
+  { value: "florida", label: "All of Florida" },
+];
+export function parseScope(raw: string | undefined): SearchScope {
+  return (["gainesville", "25", "50", "ncfl", "florida"] as SearchScope[]).includes(raw as SearchScope)
+    ? (raw as SearchScope)
+    : "gainesville";
+}
+export function scopeLabel(scope: SearchScope): string {
+  return SEARCH_SCOPES.find((s) => s.value === scope)?.label ?? "Gainesville";
+}
+/**
+ * Does a point fall inside the scope? Listings without coordinates (public
+ * directory rows sourced without lat/lng) fall back to their city: a
+ * Gainesville listing matches every scope that contains Gainesville.
+ */
+export function matchesScope(lat: number | null, lng: number | null, city: string, scope: SearchScope): boolean {
+  if (lat == null || lng == null) {
+    return city.toLowerCase() === "gainesville" || scope === "florida";
+  }
+  if (scope === "florida") return true;
+  if (scope === "ncfl") return lat >= 29.0 && lat <= 30.4 && lng >= -83.2 && lng <= -81.7;
+  const miles = haversineMiles(GAINESVILLE_CENTER.lat, GAINESVILLE_CENTER.lng, lat, lng);
+  if (scope === "50") return miles <= 50;
+  if (scope === "25") return miles <= 25;
+  return miles <= 15; // "gainesville": the metro proper
+}

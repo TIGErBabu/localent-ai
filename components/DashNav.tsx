@@ -20,10 +20,19 @@ export function ProNav({ active }: { active: string }) {
   ] as const;
   return <DashNavShell items={items} active={active} />;
 }
+export function TalentNav({ active }: { active: string }) {
+  const items = [
+    ["Overview", "/dashboard/talent", "overview"],
+    ["Profile & resume", "/dashboard/talent/profile", "profile"],
+    ["Find talent", "/talent", "browse"],
+  ] as const;
+  return <DashNavShell items={items} active={active} />;
+}
 export function AdminNav({ active }: { active: string }) {
   const items = [
     ["Overview", "/admin", "overview"],
     ["Verifications", "/admin/verifications", "verifications"],
+    ["Directory claims", "/admin/claims", "claims"],
     ["Disputes", "/admin/disputes", "disputes"],
     ["Reports", "/admin/reports", "reports"],
     ["Users", "/admin/users", "users"],

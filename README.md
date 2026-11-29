@@ -77,11 +77,12 @@ Copy `.env.example` to `.env.local` only when wiring live services.
 
 ## Routes
 
-- Public: `/`, `/services/[category]`, `/directory`, `/pros/[slug]`, `/login`, `/register/customer`, `/register/pro`
+- Public: `/`, `/services/[category]`, `/directory`, `/pros/[slug]`, `/talent`, `/talent/[id]`, `/login`, `/register/customer`, `/register/pro`, `/register/talent`
 - Customer: `/dashboard/customer`, `/jobs/new`, `/jobs/[id]` (control room), `/jobs/[id]/bids`, `/jobs/[id]/pay`, `/jobs/[id]/schedule`, `/jobs/[id]/review`, `/messages`, `/settings`
 - Pro (installable PWA): `/dashboard/pro`, `/profile`, `/leads`, `/jobs/[id]`, `/wallet`, `/messages`, `/availability`
-- Admin: `/admin` (commission volume), `/verifications`, `/disputes`, `/reports`, `/users`, `/jobs`, `/payments`
-- API: `GET /api/health`, `GET|POST /api/jobs`, `POST /api/jobs/[id]/bids` (server actions power the UI; these routes expose the same workflows)
+- Talent: `/dashboard/talent`, `/profile` (profile + resume upload)
+- Admin: `/admin` (commission volume), `/verifications`, `/claims` (directory claims), `/disputes`, `/reports`, `/users`, `/jobs`, `/payments`
+- API: `GET /api/health`, `GET|POST /api/jobs`, `POST /api/jobs/[id]/bids`, `GET /api/talent/resume` (owner/admin-only signed download; server actions power the UI; these routes expose the same workflows)
 
 ## Build phases
 
@@ -96,6 +97,7 @@ Copy `.env.example` to `.env.local` only when wiring live services.
 - [x] 8b. Policy pages live: /terms, /privacy, /cancellation-policy, /dispute-policy (boss-approved defaults, 2026-11-16)
 - [x] 8c. Prisma DataAdapter (`lib/prisma-adapter.ts`, selected by DATA_ADAPTER=prisma) + `prisma/seed.ts`
 - [x] 9a. Deployed to Vercel (auto-deploy on push to `main`): https://localent-ai.vercel.app/
+- [x] 10. Phase A (expansion): talent accounts + profiles (incl. tech categories from day one), resume upload to private Supabase storage, Gainesville business directory (real public listings, claim-your-business flow with admin review), regional search filter (Gainesville / 25 / 50 mi / North Central Florida / all of Florida). Migration: `docs/MIGRATION_PHASE_A.sql` + `docs/STORAGE_RESUMES_SETUP.sql`, seed: `docs/SEED_DIRECTORY_GAINESVILLE.sql` (or `scripts/seed-directory.ts`). Deliberately NOT built here: job posts for talent roles / applying (Phase B), open gigs (Phase C), contracts + employer talent search (Phase D).
 - [ ] 9b. Connect Supabase + Stripe test-mode end-to-end run with live keys (needs the accounts below)
 
 ## Going live — what is needed

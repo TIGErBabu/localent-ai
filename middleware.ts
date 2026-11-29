@@ -13,9 +13,11 @@ export async function middleware(req: NextRequest) {
     ? "CUSTOMER"
     : pathname.startsWith("/dashboard/pro")
       ? "PRO"
-      : pathname.startsWith("/admin")
-        ? "ADMIN"
-        : null;
+      : pathname.startsWith("/dashboard/talent")
+        ? "TALENT"
+        : pathname.startsWith("/admin")
+          ? "ADMIN"
+          : null;
   if (!want) return NextResponse.next();
 
   const access = req.cookies.get(ACCESS_COOKIE)?.value;

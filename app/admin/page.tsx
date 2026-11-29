@@ -22,7 +22,7 @@ export default async function AdminOverviewPage() {
 
   const openDisputes = data.disputes.filter((d) => d.status === "OPEN").length;
 
-  const usersByRole = ["CUSTOMER", "PRO", "ADMIN"].map((role) => ({
+  const usersByRole = ["CUSTOMER", "PRO", "TALENT", "ADMIN"].map((role) => ({
     label: role,
     count: data.users.filter((u) => u.role === role).length,
   }));
@@ -54,6 +54,15 @@ export default async function AdminOverviewPage() {
     { title: "Users by role", rows: usersByRole },
     { title: "Jobs by status", rows: jobsByStatus },
     { title: "Pros by verification tier", rows: prosByTier },
+    {
+      title: "Talent & directory (Phase A)",
+      rows: [
+        { label: "Talent profiles", count: data.talentProfiles.length },
+        { label: "Directory listings", count: data.directoryListings.length },
+        { label: "Listings claimed", count: data.directoryListings.filter((l) => l.claimed).length },
+        { label: "Claims pending review", count: data.directoryClaims.filter((c) => c.status === "PENDING").length },
+      ],
+    },
   ];
 
   return (

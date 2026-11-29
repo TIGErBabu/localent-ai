@@ -7,9 +7,10 @@ import { getSessionUser } from "@/lib/session";
 import { issueSession, revokeAllSessions, revokeSession } from "@/lib/auth";
 import { REFRESH_COOKIE } from "@/lib/cookies";
 import { hashPassword, sha256Hex, verifyPassword } from "@/lib/password";
-import { adapter, db, findJob, findUserByEmail, acceptedBid, milestonesForJob, notify, audit, matchProsForJob, profileByUserId, milestone1Funded } from "@/lib/store";
+import { adapter, db, findJob, findUserByEmail, acceptedBid, milestonesForJob, notify, audit, matchProsForJob, profileByUserId, talentProfileByUserId, directoryListingById, milestone1Funded } from "@/lib/store";
 import { canChat, isJobCustomer, isJobPro } from "@/lib/policy";
-import { computeSplit, maskContacts, money, nowIso, roundCoord, slugify, uid } from "@/lib/utils";
+import { computeSplit, maskContacts, money, nowIso, roundCoord, slugify, uid, GAINESVILLE_CENTER } from "@/lib/utils";
+import { deleteResumeFile, uploadResume, validateResumeFile } from "@/lib/storage";
 import { config } from "@/lib/config";
 import { chargeToEscrow, createConnectAccount, createConnectAccountLink, getStripe, refundPaymentIntent, runBackgroundCheck, sendSms, stripeKeyKind, transferToPro } from "@/lib/adapters";
 import type { User } from "@/lib/types";
@@ -44,7 +45,7 @@ export async function loginAction(fd: FormData) {
   // One-click demo accounts exist only while DEMO_MODE is on.
   if (user.email.endsWith("@localent.demo") && !config.demoMode) redirect("/login?error=demooff");
   await issueSession(user);
-  redirect(user.role === "ADMIN" ? "/admin" : user.role === "PRO" ? "/dashboard/pro" : "/dashboard/customer");
+  redirect(user.role === "ADMIN" ? "/admin" : user.role === "PRO" ? "/dashboard/pro" : user.role === "TALENT" ? "/dashboard/talent" : "/dashboard/customer");
 }
 export async function logoutAction() {
   const raw = (await cookies()).get(REFRESH_COOKIE)?.value;
@@ -53,7 +54,7 @@ export async function logoutAction() {
 }
 export async function changePasswordAction(fd: FormData) {
   const user = await me();
-  const back = s(fd, "back") || (user.role === "PRO" ? "/dashboard/pro/profile" : "/dashboard/customer/settings");
+  const back = s(fd, "back") || (user.role === "PRO" ? "/dashboard/pro/profile" : user.role === "TALENT" ? "/dashboard/talent/profile" : "/dashboard/customer/settings");
   if (!verifyPassword(s(fd, "currentPassword"), user.passwordHash)) redirect(`${back}?pw=error`);
   const next = s(fd, "newPassword");
   if (next.length < 8) redirect(`${back}?pw=weak`);
@@ -92,6 +93,127 @@ export async function registerProAction(fd: FormData) {
   db().proPayoutAccounts.push({ id: uid("po"), userId: user.id, stripeAccountId: config.demoMode ? `acct_demo_${user.id}` : `acct_pending_${user.id}`, onboardingStatus: "NOT_STARTED", kycStatus: "NOT_STARTED", payoutsEnabled: false, createdAt: nowIso() });
   await issueSession(user);
   redirect("/dashboard/pro");
+}
+
+// ─── Talent accounts (Phase A) ───────────────────────────────────────────────
+// Individual talent (not a business): profile + resume. Job-agnostic — the
+// same shape serves a software developer, a data analyst, a mechanical
+// engineer or a handyman. No job posting/applying here (Phase B).
+export async function registerTalentAction(fd: FormData) {
+  await adapter.ensureReady(); // duplicate-email check reads the store
+  const email = s(fd, "email");
+  if (findUserByEmail(email)) redirect("/register/talent?error=exists");
+  if (s(fd, "password").length < 8) redirect("/register/talent?error=weak");
+  const user: User = { id: uid("u-talent"), email, passwordHash: hashPassword(s(fd, "password")), role: "TALENT", name: s(fd, "name"), phoneNumber: s(fd, "phone") || null, phoneVerified: false, createdAt: nowIso() };
+  db().users.push(user);
+  const categories = fd.getAll("categories").map(String).filter((c) => config.categories.some((x) => x.slug === c));
+  const skills = s(fd, "skills").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 20);
+  db().talentProfiles.push({
+    id: uid("tp"), userId: user.id, headline: s(fd, "headline") || null, bio: s(fd, "bio") || null,
+    skillsArray: skills, categories: categories.length ? categories : ["software-developer"],
+    yearsExperience: Math.max(0, n(fd, "years") || 0),
+    serviceRadiusMiles: 25, locationLat: GAINESVILLE_CENTER.lat, locationLng: GAINESVILLE_CENTER.lng,
+    locationLabel: config.metro, resumeStorageKey: null, resumeFileName: null, resumeUploadedAt: null, createdAt: nowIso(),
+  });
+  await issueSession(user);
+  redirect("/dashboard/talent");
+}
+export async function updateTalentProfileAction(fd: FormData) {
+  const user = await me();
+  const p = talentProfileByUserId(user.id);
+  if (!p || user.role !== "TALENT") redirect("/dashboard/talent");
+  p.headline = s(fd, "headline") || null;
+  p.bio = s(fd, "bio") || null;
+  p.skillsArray = s(fd, "skills").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 20);
+  const categories = fd.getAll("categories").map(String).filter((c) => config.categories.some((x) => x.slug === c));
+  if (categories.length) p.categories = categories;
+  p.yearsExperience = Math.max(0, n(fd, "years") || 0);
+  const radius = n(fd, "radius");
+  if ([15, 25, 50].includes(radius)) p.serviceRadiusMiles = radius;
+  await persist();
+  redirect("/dashboard/talent/profile?saved=1");
+}
+export async function uploadResumeAction(fd: FormData) {
+  const user = await me();
+  const p = talentProfileByUserId(user.id);
+  if (!p || user.role !== "TALENT") redirect("/dashboard/talent");
+  const file = fd.get("resume");
+  if (!(file instanceof File) || file.size === 0) redirect("/dashboard/talent/profile?resume=empty");
+  const invalid = validateResumeFile(file);
+  if (invalid) redirect("/dashboard/talent/profile?resume=invalid");
+  let uploaded;
+  try {
+    uploaded = await uploadResume(user.id, file);
+  } catch (e) {
+    // A failed upload must never half-update the profile: the old resume
+    // stays in place and the page says so.
+    console.error("[localent] uploadResume failed", e);
+    redirect("/dashboard/talent/profile?resume=failed");
+  }
+  const oldKey = p.resumeStorageKey;
+  p.resumeStorageKey = uploaded.storageKey;
+  p.resumeFileName = file.name;
+  p.resumeUploadedAt = nowIso();
+  await persist();
+  if (oldKey && oldKey !== uploaded.storageKey) await deleteResumeFile(oldKey);
+  redirect("/dashboard/talent/profile?resume=saved");
+}
+export async function deleteResumeAction() {
+  const user = await me();
+  const p = talentProfileByUserId(user.id);
+  if (!p || user.role !== "TALENT") redirect("/dashboard/talent");
+  const oldKey = p.resumeStorageKey;
+  p.resumeStorageKey = null; p.resumeFileName = null; p.resumeUploadedAt = null;
+  await persist();
+  if (oldKey) await deleteResumeFile(oldKey);
+  redirect("/dashboard/talent/profile?resume=removed");
+}
+
+// ─── Directory claims (Phase A) ──────────────────────────────────────────────
+// A directory listing is a public listing, not a member. Its owner claims
+// it here; an admin reviews the claim, and on approval the listing is
+// linked to the requester — who then completes pro registration and the
+// existing verification pipeline to turn it into a live storefront.
+export async function submitDirectoryClaimAction(fd: FormData) {
+  const user = await me();
+  const listing = directoryListingById(s(fd, "listingId"));
+  if (!listing || listing.claimed) redirect("/directory");
+  if (db().directoryClaims.some((c) => c.listingId === listing.id && c.userId === user.id && c.status === "PENDING")) {
+    redirect("/directory?claim=already");
+  }
+  db().directoryClaims.push({ id: uid("dc"), listingId: listing.id, userId: user.id, note: s(fd, "note") || null, status: "PENDING", createdAt: nowIso(), reviewedAt: null, reviewedByAdminId: null });
+  listing.claimStatus = "PENDING";
+  for (const admin of db().users.filter((u) => u.role === "ADMIN")) {
+    notify(admin.id, "SYSTEM", `${user.name} asked to claim the directory listing “${listing.businessName}” (${listing.category}).`, null);
+  }
+  await persist();
+  redirect("/directory?claim=submitted");
+}
+export async function adminReviewClaimAction(fd: FormData) {
+  const admin = await me();
+  if (admin.role !== "ADMIN") redirect("/login");
+  const claim = db().directoryClaims.find((c) => c.id === s(fd, "claimId"));
+  const listing = claim ? directoryListingById(claim.listingId) : undefined;
+  if (!claim || !listing || claim.status !== "PENDING") redirect("/admin/claims");
+  const approve = s(fd, "decision") === "approve";
+  claim.status = approve ? "APPROVED" : "REJECTED";
+  claim.reviewedAt = nowIso();
+  claim.reviewedByAdminId = admin.id;
+  if (approve) {
+    listing.claimed = true;
+    listing.claimStatus = "CLAIMED";
+    listing.claimedByUserId = claim.userId;
+    listing.claimedAt = nowIso();
+    audit(admin, "APPROVE_DIRECTORY_CLAIM", "DIRECTORY_LISTING", listing.id, `Listing claimed by ${claim.userId}. Owner completes pro registration/verification next.`);
+    notify(claim.userId, "SYSTEM", `Good news — “${listing.businessName}” is now claimed by you on Localent. Complete your pro profile and verification to turn it into a live storefront.`, null);
+  } else {
+    // Back to unclaimed unless another claim is still pending review.
+    listing.claimStatus = db().directoryClaims.some((c) => c.listingId === listing.id && c.status === "PENDING") ? "PENDING" : "UNCLAIMED";
+    audit(admin, "REJECT_DIRECTORY_CLAIM", "DIRECTORY_LISTING", listing.id, s(fd, "note") || "Claim did not pass review.");
+    notify(claim.userId, "SYSTEM", `Your claim for “${listing.businessName}” was not approved. Contact the Localent team if you think this is a mistake.`, null);
+  }
+  await persist();
+  redirect("/admin/claims");
 }
 
 // ─── Jobs & matching ─────────────────────────────────────────────────────────

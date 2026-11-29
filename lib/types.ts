@@ -1,7 +1,7 @@
 // Typed shapes mirroring prisma/schema.prisma 1:1 (camelCase fields).
 // The demo data adapter (lib/store.ts) serves these; production swaps in Prisma.
 
-export type Role = "CUSTOMER" | "PRO" | "ADMIN";
+export type Role = "CUSTOMER" | "PRO" | "TALENT" | "ADMIN";
 export type JobStatus = "OPEN" | "ACCEPTED" | "SCHEDULED" | "IN_PROGRESS" | "COMPLETED" | "DISPUTED" | "CANCELLED";
 export type BidStatus = "PENDING" | "ACCEPTED" | "REJECTED" | "EXPIRED";
 export type MilestoneStatus = "UNFUNDED" | "HELD" | "RELEASED" | "REFUNDED";
@@ -12,6 +12,8 @@ export type EvidenceKind = "BEFORE_PHOTO" | "AFTER_PHOTO" | "CHECKIN";
 export type PaymentStatus = "REQUIRES_PAYMENT" | "HELD" | "RELEASED" | "REFUNDED" | "FAILED";
 export type DisputeStatus = "OPEN" | "RESOLVED_RELEASE" | "RESOLVED_REFUND";
 export type ReportStatus = "OPEN" | "REVIEWED" | "DISMISSED";
+export type ClaimStatus = "UNCLAIMED" | "PENDING" | "CLAIMED";
+export type DirectoryClaimStatus = "PENDING" | "APPROVED" | "REJECTED";
 
 export interface User {
   id: string; email: string; passwordHash: string; // demo-only plaintext marker, see README
@@ -71,9 +73,30 @@ export interface Report { id: string; reporterId: string; targetType: string; ta
 export interface Notification { id: string; userId: string; kind: string; text: string; jobId: string | null; read: boolean; smsSent: boolean; createdAt: string; }
 export interface RefreshToken { id: string; userId: string; tokenHash: string; expiresAt: string; revokedAt: string | null; createdAt: string; }
 export interface AdminAuditLog { id: string; adminId: string; action: string; targetType: string; targetId: string; detail: string | null; createdAt: string; }
+// Phase A: individual talent profile (job-agnostic; see prisma/schema.prisma).
+export interface TalentProfile {
+  id: string; userId: string; headline: string | null; bio: string | null;
+  skillsArray: string[]; categories: string[]; yearsExperience: number;
+  serviceRadiusMiles: number; locationLat: number; locationLng: number; locationLabel: string;
+  resumeStorageKey: string | null; resumeFileName: string | null; resumeUploadedAt: string | null; createdAt: string;
+}
+// Phase A: public business-directory listing — NOT a member account (see schema).
+export interface DirectoryListing {
+  id: string; businessName: string; slug: string; category: string;
+  phone: string | null; address: string | null; area: string | null;
+  city: string; state: string; website: string | null; source: string | null; sourceUrl: string | null;
+  locationLat: number | null; locationLng: number | null;
+  claimed: boolean; claimStatus: ClaimStatus; claimedByUserId: string | null; claimedAt: string | null; createdAt: string;
+}
+export interface DirectoryClaim {
+  id: string; listingId: string; userId: string; note: string | null; status: DirectoryClaimStatus;
+  createdAt: string; reviewedAt: string | null; reviewedByAdminId: string | null;
+}
 
 export interface StoreData {
-  users: User[]; companyProfiles: CompanyProfile[]; jobPosts: JobPost[]; jobPrivateDetails: JobPrivateDetails[];
+  users: User[]; companyProfiles: CompanyProfile[]; talentProfiles: TalentProfile[];
+  directoryListings: DirectoryListing[]; directoryClaims: DirectoryClaim[];
+  jobPosts: JobPost[]; jobPrivateDetails: JobPrivateDetails[];
   appointments: Appointment[]; proAvailability: ProAvailability[]; bids: Bid[]; chatMessages: ChatMessage[];
   reviews: Review[]; paymentMilestones: PaymentMilestone[]; changeOrders: ChangeOrder[]; jobEvidence: JobEvidence[];
   payments: Payment[]; proPayoutAccounts: ProPayoutAccount[]; disputes: Dispute[]; reports: Report[];

@@ -20,7 +20,20 @@ datasource db {
 enum Role {
   CUSTOMER
   PRO
+  TALENT
   ADMIN
+}
+
+enum ClaimStatus {
+  UNCLAIMED
+  PENDING
+  CLAIMED
+}
+
+enum DirectoryClaimStatus {
+  PENDING
+  APPROVED
+  REJECTED
 }
 
 enum JobStatus {
@@ -104,6 +117,7 @@ model User {
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   companyProfile   CompanyProfile?
+  talentProfile    TalentProfile?
   jobsAsCustomer   JobPost[]        @relation("CustomerJobs")
   bidsAsPro        Bid[]            @relation("ProBids")
   sentMessages     ChatMessage[]    @relation("MessageSender")
@@ -116,6 +130,8 @@ model User {
   refreshTokens    RefreshToken[]
   reportsFiled     Report[]         @relation("ReportReporter")
   evidenceUploaded JobEvidence[]
+  directoryListingsClaimed DirectoryListing[] @relation("DirectoryClaimOwner")
+  directoryClaims  DirectoryClaim[]
 
   @@map("users")
 }
@@ -145,6 +161,83 @@ model CompanyProfile {
 
   @@index([skillsArray], type: Gin)
   @@map("company_profiles")
+}
+
+// Phase A — individual talent accounts (not businesses). Profiles are
+// job-agnostic: the same shape serves a software developer, a data
+// analyst, a mechanical engineer, or a handyman. Job posts and applying
+// are Phase B; this model only carries the person + their resume.
+model TalentProfile {
+  id                 String   @id @default(uuid()) @db.Uuid
+  userId             String   @unique @map("user_id") @db.Uuid
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  headline           String?
+  bio                String?
+  skillsArray        String[] @map("skills_array")
+  categories         String[]
+  yearsExperience    Int      @default(0) @map("years_experience")
+  serviceRadiusMiles Int      @default(25) @map("service_radius_miles")
+  locationLat        Decimal  @map("location_lat") @db.Decimal(10, 7)
+  locationLng        Decimal  @map("location_lng") @db.Decimal(10, 7)
+  locationLabel      String   @map("location_label")
+  resumeStorageKey   String?  @map("resume_storage_key")
+  resumeFileName     String?  @map("resume_file_name")
+  resumeUploadedAt   DateTime? @map("resume_uploaded_at") @db.Timestamptz(6)
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([categories], type: Gin)
+  @@map("talent_profiles")
+}
+
+// Phase A — Gainesville business directory. These rows are PUBLIC LISTINGS
+// (name/category/phone/area from public business listings), NOT member
+// accounts: they never live in company_profiles, and they carry no
+// reviews, completed jobs, or sign-up activity. A listing becomes a real
+// member only when its owner claims it (DirectoryClaim → admin review →
+// claimedByUserId) and then goes through the existing pro verification
+// pipeline with a real CompanyProfile.
+model DirectoryListing {
+  id              String      @id @default(uuid()) @db.Uuid
+  businessName    String      @map("business_name")
+  slug            String      @unique
+  category        String
+  phone           String?
+  address         String?
+  area            String?
+  city            String      @default("Gainesville")
+  state           String      @default("FL")
+  website         String?
+  source          String?
+  sourceUrl       String?     @map("source_url")
+  locationLat     Decimal?    @map("location_lat") @db.Decimal(10, 7)
+  locationLng     Decimal?    @map("location_lng") @db.Decimal(10, 7)
+  claimed         Boolean     @default(false)
+  claimStatus     ClaimStatus @default(UNCLAIMED) @map("claim_status")
+  claimedByUserId String?     @map("claimed_by_user_id") @db.Uuid
+  claimedBy       User?       @relation("DirectoryClaimOwner", fields: [claimedByUserId], references: [id])
+  claimedAt       DateTime?   @map("claimed_at") @db.Timestamptz(6)
+  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  claims DirectoryClaim[]
+
+  @@index([category, claimed])
+  @@map("directory_listings")
+}
+
+model DirectoryClaim {
+  id                String               @id @default(uuid()) @db.Uuid
+  listingId         String               @map("listing_id") @db.Uuid
+  listing           DirectoryListing     @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  userId            String               @map("user_id") @db.Uuid
+  user              User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  note              String?
+  status            DirectoryClaimStatus @default(PENDING)
+  createdAt         DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  reviewedAt        DateTime?            @map("reviewed_at") @db.Timestamptz(6)
+  reviewedByAdminId String?              @map("reviewed_by_admin_id") @db.Uuid
+
+  @@index([listingId, status])
+  @@map("directory_claims")
 }
 
 model JobPost {

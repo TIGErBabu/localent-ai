@@ -44,7 +44,11 @@ import type {
   ChangeOrder,
   ChangeOrderStatus,
   ChatMessage,
+  ClaimStatus,
   CompanyProfile,
+  DirectoryClaim,
+  DirectoryClaimStatus,
+  DirectoryListing,
   Dispute,
   DisputeStatus,
   EvidenceKind,
@@ -65,6 +69,7 @@ import type {
   Review,
   Role,
   StoreData,
+  TalentProfile,
   User,
   VerificationTier,
 } from "./types";
@@ -95,6 +100,9 @@ export interface PrismaDelegate {
 export type DelegateKey =
   | "user"
   | "companyProfile"
+  | "talentProfile"
+  | "directoryListing"
+  | "directoryClaim"
   | "jobPost"
   | "jobPrivateDetails"
   | "appointment"
@@ -116,6 +124,9 @@ export type DelegateKey =
 export interface PrismaClientLike {
   user: PrismaDelegate;
   companyProfile: PrismaDelegate;
+  talentProfile: PrismaDelegate;
+  directoryListing: PrismaDelegate;
+  directoryClaim: PrismaDelegate;
   jobPost: PrismaDelegate;
   jobPrivateDetails: PrismaDelegate;
   appointment: PrismaDelegate;
@@ -142,6 +153,9 @@ export interface PrismaClientLike {
 export const DELEGATE_BY_KEY: Record<StoreKey, DelegateKey> = {
   users: "user",
   companyProfiles: "companyProfile",
+  talentProfiles: "talentProfile",
+  directoryListings: "directoryListing",
+  directoryClaims: "directoryClaim",
   jobPosts: "jobPost",
   jobPrivateDetails: "jobPrivateDetails",
   appointments: "appointment",
@@ -169,6 +183,9 @@ export const DELEGATE_BY_KEY: Record<StoreKey, DelegateKey> = {
 export const MODEL_ORDER: StoreKey[] = [
   "users",
   "companyProfiles",
+  "talentProfiles",
+  "directoryListings",
+  "directoryClaims",
   "jobPosts",
   "jobPrivateDetails",
   "appointments",
@@ -455,6 +472,63 @@ export function rowToCompanyProfile(r: Row): CompanyProfile {
   };
 }
 
+export function rowToTalentProfile(r: Row): TalentProfile {
+  return {
+    id: str(r, "id"),
+    userId: str(r, "userId"),
+    headline: strOrNull(r, "headline"),
+    bio: strOrNull(r, "bio"),
+    skillsArray: strArray(r, "skillsArray"),
+    categories: strArray(r, "categories"),
+    yearsExperience: num(r, "yearsExperience"),
+    serviceRadiusMiles: num(r, "serviceRadiusMiles"),
+    locationLat: num(r, "locationLat"),
+    locationLng: num(r, "locationLng"),
+    locationLabel: str(r, "locationLabel"),
+    resumeStorageKey: strOrNull(r, "resumeStorageKey"),
+    resumeFileName: strOrNull(r, "resumeFileName"),
+    resumeUploadedAt: dateToIsoOrNull(r.resumeUploadedAt),
+    createdAt: dateToIso(r.createdAt),
+  };
+}
+
+export function rowToDirectoryListing(r: Row): DirectoryListing {
+  return {
+    id: str(r, "id"),
+    businessName: str(r, "businessName"),
+    slug: str(r, "slug"),
+    category: str(r, "category"),
+    phone: strOrNull(r, "phone"),
+    address: strOrNull(r, "address"),
+    area: strOrNull(r, "area"),
+    city: str(r, "city"),
+    state: str(r, "state"),
+    website: strOrNull(r, "website"),
+    source: strOrNull(r, "source"),
+    sourceUrl: strOrNull(r, "sourceUrl"),
+    locationLat: r.locationLat == null ? null : num(r, "locationLat"),
+    locationLng: r.locationLng == null ? null : num(r, "locationLng"),
+    claimed: bool(r, "claimed"),
+    claimStatus: str(r, "claimStatus") as ClaimStatus,
+    claimedByUserId: strOrNull(r, "claimedByUserId"),
+    claimedAt: dateToIsoOrNull(r.claimedAt),
+    createdAt: dateToIso(r.createdAt),
+  };
+}
+
+export function rowToDirectoryClaim(r: Row): DirectoryClaim {
+  return {
+    id: str(r, "id"),
+    listingId: str(r, "listingId"),
+    userId: str(r, "userId"),
+    note: strOrNull(r, "note"),
+    status: str(r, "status") as DirectoryClaimStatus,
+    createdAt: dateToIso(r.createdAt),
+    reviewedAt: dateToIsoOrNull(r.reviewedAt),
+    reviewedByAdminId: strOrNull(r, "reviewedByAdminId"),
+  };
+}
+
 export function rowToJobPost(r: Row): JobPost {
   return {
     id: str(r, "id"),
@@ -691,6 +765,9 @@ export function rowsToStoreData(rows: Record<string, unknown[]>): StoreData {
   return {
     users: list("users").map(rowToUser),
     companyProfiles: list("companyProfiles").map(rowToCompanyProfile),
+    talentProfiles: list("talentProfiles").map(rowToTalentProfile),
+    directoryListings: list("directoryListings").map(rowToDirectoryListing),
+    directoryClaims: list("directoryClaims").map(rowToDirectoryClaim),
     jobPosts: list("jobPosts").map(rowToJobPost),
     jobPrivateDetails: list("jobPrivateDetails").map(rowToJobPrivateDetails),
     appointments: list("appointments").map(rowToAppointment),
@@ -711,11 +788,14 @@ export function rowsToStoreData(rows: Record<string, unknown[]>): StoreData {
   };
 }
 
-/** Empty StoreData skeleton (all 19 collections present, all empty). */
+/** Empty StoreData skeleton (all 22 collections present, all empty). */
 export function emptyStoreData(): StoreData {
   return {
     users: [],
     companyProfiles: [],
+    talentProfiles: [],
+    directoryListings: [],
+    directoryClaims: [],
     jobPosts: [],
     jobPrivateDetails: [],
     appointments: [],
@@ -786,6 +866,72 @@ export function companyProfileToPrisma(
     responseTimeHours: e.responseTimeHours,
     yearsInBusiness: e.yearsInBusiness,
     createdAt: isoToDate(e.createdAt),
+  };
+}
+
+export function talentProfileToPrisma(
+  e: TalentProfile,
+  mapId: IdMapper,
+): Payload {
+  return {
+    id: mapId(e.id),
+    userId: mapId(e.userId),
+    headline: e.headline,
+    bio: e.bio,
+    skillsArray: [...e.skillsArray],
+    categories: [...e.categories],
+    yearsExperience: e.yearsExperience,
+    serviceRadiusMiles: e.serviceRadiusMiles,
+    locationLat: e.locationLat,
+    locationLng: e.locationLng,
+    locationLabel: e.locationLabel,
+    resumeStorageKey: e.resumeStorageKey,
+    resumeFileName: e.resumeFileName,
+    resumeUploadedAt: isoToDateOrNull(e.resumeUploadedAt),
+    createdAt: isoToDate(e.createdAt),
+  };
+}
+
+export function directoryListingToPrisma(
+  e: DirectoryListing,
+  mapId: IdMapper,
+): Payload {
+  return {
+    id: mapId(e.id),
+    businessName: e.businessName,
+    slug: e.slug,
+    category: e.category,
+    phone: e.phone,
+    address: e.address,
+    area: e.area,
+    city: e.city,
+    state: e.state,
+    website: e.website,
+    source: e.source,
+    sourceUrl: e.sourceUrl,
+    locationLat: e.locationLat,
+    locationLng: e.locationLng,
+    claimed: e.claimed,
+    claimStatus: e.claimStatus,
+    claimedByUserId: mapOrNull(mapId)(e.claimedByUserId),
+    claimedAt: isoToDateOrNull(e.claimedAt),
+    createdAt: isoToDate(e.createdAt),
+  };
+}
+
+export function directoryClaimToPrisma(
+  e: DirectoryClaim,
+  mapId: IdMapper,
+): Payload {
+  return {
+    id: mapId(e.id),
+    listingId: mapId(e.listingId),
+    userId: mapId(e.userId),
+    note: e.note,
+    status: e.status,
+    createdAt: isoToDate(e.createdAt),
+    reviewedAt: isoToDateOrNull(e.reviewedAt),
+    reviewedByAdminId: mapOrNull(mapId)(e.reviewedByAdminId),
   };
 }
 
@@ -1045,6 +1191,9 @@ export function adminAuditLogToPrisma(
 export interface PrismaPayloads {
   users: Payload[];
   companyProfiles: Payload[];
+  talentProfiles: Payload[];
+  directoryListings: Payload[];
+  directoryClaims: Payload[];
   jobPosts: Payload[];
   jobPrivateDetails: Payload[];
   appointments: Payload[];
@@ -1077,6 +1226,15 @@ export function storeToPrismaPayloads(
     users: data.users.map((e) => userToPrisma(e, mapId)),
     companyProfiles: data.companyProfiles.map((e) =>
       companyProfileToPrisma(e, mapId),
+    ),
+    talentProfiles: data.talentProfiles.map((e) =>
+      talentProfileToPrisma(e, mapId),
+    ),
+    directoryListings: data.directoryListings.map((e) =>
+      directoryListingToPrisma(e, mapId),
+    ),
+    directoryClaims: data.directoryClaims.map((e) =>
+      directoryClaimToPrisma(e, mapId),
     ),
     jobPosts: data.jobPosts.map((e) => jobPostToPrisma(e, mapId)),
     jobPrivateDetails: data.jobPrivateDetails.map((e) =>

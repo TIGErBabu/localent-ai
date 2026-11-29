@@ -192,6 +192,8 @@ export default async function HomePage() {
         <div className="mt-6 flex flex-wrap justify-center gap-3">
           <Link href="/register/customer" className="btn-action">Post a job</Link>
           <Link href="/register/pro" className="btn-ghost">Join as a pro</Link>
+          <Link href="/register/talent" className="btn-ghost">Join as talent</Link>
+          <Link href="/talent" className="btn-ghost">Find local talent</Link>
         </div>
       </section>
     </div>

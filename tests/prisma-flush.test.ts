@@ -2,7 +2,7 @@
 // Run with: npx tsx tests/prisma-flush.test.ts
 //
 // Guards the production data-corruption bug fixed by the snapshot-diff
-// flush: the old flush() deleteMany'd all 19 tables and re-created the
+// flush: the old flush() deleteMany'd all 22 tables and re-created the
 // flushing instance's entire cache, so a warm serverless instance holding
 // a stale (pre-acceptance) snapshot reverted an accepted job/bid and wiped
 // the schedule, evidence and milestones the next time ANY mutation on that
@@ -224,6 +224,64 @@ function diffTests() {
   check(
     "new row → upsert, no deletes",
     d3.bids.upserts.length === 1 && totalOps(d3) === 1,
+  );
+
+  // Phase A: new tables participate in the same snapshot diff.
+  const phaseA = structuredClone(base);
+  phaseA.talentProfiles.push({
+    id: "tp1", userId: "u1", headline: "Dev", bio: null,
+    skillsArray: ["TypeScript"], categories: ["software-developer"],
+    yearsExperience: 3, serviceRadiusMiles: 25,
+    locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
+    resumeStorageKey: "demo://resumes/u1/resume.pdf", resumeFileName: "resume.pdf",
+    resumeUploadedAt: "2026-11-16T10:00:00.000Z", createdAt: "2026-11-16T10:00:00.000Z",
+  });
+  phaseA.directoryListings.push({
+    id: "dl1", businessName: "Demo Plumbing Co.", slug: "demo-plumbing-co",
+    category: "plumbing", phone: "(352) 555-0201", address: "12 Demo Lane",
+    area: "Downtown Gainesville", city: "Gainesville", state: "FL",
+    website: null, source: "demo", sourceUrl: null,
+    locationLat: null, locationLng: null,
+    claimed: false, claimStatus: "UNCLAIMED", claimedByUserId: null,
+    claimedAt: null, createdAt: "2026-11-16T10:00:00.000Z",
+  });
+  phaseA.directoryClaims.push({
+    id: "dc1", listingId: "dl1", userId: "u1", note: "I own this shop",
+    status: "PENDING", createdAt: "2026-11-16T10:00:00.000Z",
+    reviewedAt: null, reviewedByAdminId: null,
+  });
+  const d4 = computeStoreDiff(base, phaseA);
+  check(
+    "Phase A rows → one upsert per new table, nothing else",
+    d4.talentProfiles.upserts.length === 1 &&
+      d4.directoryListings.upserts.length === 1 &&
+      d4.directoryClaims.upserts.length === 1 &&
+      totalOps(d4) === 3,
+  );
+
+  const resumeChanged = structuredClone(phaseA);
+  resumeChanged.talentProfiles[0].resumeStorageKey = "demo://resumes/u1/resume-v2.pdf";
+  resumeChanged.talentProfiles[0].resumeFileName = "resume-v2.pdf";
+  const d5 = computeStoreDiff(phaseA, resumeChanged);
+  check(
+    "resume re-upload → exactly one upsert in talentProfiles",
+    d5.talentProfiles.upserts.length === 1 && totalOps(d5) === 1,
+  );
+
+  const claimApproved = structuredClone(phaseA);
+  claimApproved.directoryClaims[0].status = "APPROVED";
+  claimApproved.directoryClaims[0].reviewedAt = "2026-11-16T11:00:00.000Z";
+  claimApproved.directoryClaims[0].reviewedByAdminId = "u-admin";
+  claimApproved.directoryListings[0].claimed = true;
+  claimApproved.directoryListings[0].claimStatus = "CLAIMED";
+  claimApproved.directoryListings[0].claimedByUserId = "u1";
+  claimApproved.directoryListings[0].claimedAt = "2026-11-16T11:00:00.000Z";
+  const d6 = computeStoreDiff(phaseA, claimApproved);
+  check(
+    "claim approval → one upsert in directoryClaims + one in directoryListings",
+    d6.directoryClaims.upserts.length === 1 &&
+      d6.directoryListings.upserts.length === 1 &&
+      totalOps(d6) === 2,
   );
 }
 
