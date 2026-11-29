@@ -34,10 +34,17 @@
 //     $9.00 / $162.00 net), and the store-level flows (talent applies →
 //     employer accepts → milestones; package "Book now" → job + accepted
 //     bid at the exact fixed price) mutate exactly the rows they should.
+//  6. Milestone splits sum exactly: a bid-level total (customer fee, pro
+//     commission) split 30/70 across the two milestones must add up to
+//     the total. Rounding both independently was off by a cent on the $99
+//     package ($1.49 + $3.47 = $4.96 against a $4.95 fee), so the pay
+//     page showed M1 $31.19 + M2 $72.77 = $103.96 against a $103.95
+//     total (observed live 2026-11-29). The rule is M1 = rounded share,
+//     M2 = total − M1 (lib/utils.ts splitAcrossMilestones).
 
 import { PrismaDataAdapter } from "../lib/prisma-adapter";
 import { categoryLabel, talentCategoryOptions } from "../lib/config";
-import { computeSplit, normalizeSearchText } from "../lib/utils";
+import { computeSplit, milestoneShare, normalizeSearchText, splitAcrossMilestones } from "../lib/utils";
 import { buildSeed } from "../lib/seed";
 import {
   acceptApplicationInStore,
@@ -884,6 +891,92 @@ function phaseBFlowTests() {
   check("inactive package cannot be booked", !refused.ok);
 }
 
+function milestoneSplitTests() {
+  console.log("Milestone splits sum exactly (M2 = total − M1):");
+  const mss99 = [
+    { seq: 1, amountCents: 2970 },
+    { seq: 2, amountCents: 6930 },
+  ];
+
+  // The reported defect, $99 package: fee $4.95 split 30/70. The old
+  // independent rounding gave M1 $1.49 + M2 $3.47 = $4.96 — one cent
+  // over the fee — so the pay page read $31.19 + $72.77 = $103.96
+  // against a $103.95 total. The fix must read $31.19 / $72.76 / $103.95.
+  const fee99 = splitAcrossMilestones(495, 2970, 6930);
+  check(
+    "$99 fee → M1 $1.49 / M2 $3.46, summing exactly to $4.95",
+    fee99.m1 === 149 && fee99.m2 === 346 && fee99.m1 + fee99.m2 === 495,
+    JSON.stringify(fee99),
+  );
+  check(
+    "old independent rounding would have given M2 $3.47 (the 1¢ bug)",
+    Math.round((495 * 6930) / 9900) === 347,
+  );
+  const pkgSplit = computeSplit(9900, 1000, 500);
+  check(
+    "$99 pay page → M1 $31.19 / M2 $72.76 / total $103.95",
+    2970 + fee99.m1 === 3119 && 6930 + fee99.m2 === 7276 &&
+      3119 + 7276 === pkgSplit.customerTotalCents,
+    `M1=${2970 + fee99.m1} M2=${6930 + fee99.m2} total=${pkgSplit.customerTotalCents}`,
+  );
+  const comm99 = splitAcrossMilestones(990, 2970, 6930);
+  check(
+    "$99 commission → M1 $2.97 / M2 $6.93, nets $26.73 + $62.37 = $89.10",
+    comm99.m1 === 297 && comm99.m2 === 693 &&
+      2970 - comm99.m1 + (6930 - comm99.m2) === pkgSplit.netPayoutCents,
+    JSON.stringify(comm99),
+  );
+  check(
+    "milestoneShare() agrees with splitAcrossMilestones() per seq",
+    milestoneShare(495, mss99, 1) === 149 && milestoneShare(495, mss99, 2) === 346 &&
+      milestoneShare(990, mss99, 1) === 297 && milestoneShare(990, mss99, 2) === 693,
+  );
+
+  // $5,000 job case must stay exact: M1 $1,575 / M2 $3,675 / $5,250 total.
+  const fee5000 = splitAcrossMilestones(25000, 150000, 350000);
+  check(
+    "$5,000 fee → M1 $75.00 / M2 $175.00, charges $1,575 / $3,675 / $5,250",
+    fee5000.m1 === 7500 && fee5000.m2 === 17500 &&
+      150000 + fee5000.m1 === 157500 && 350000 + fee5000.m2 === 367500 &&
+      157500 + 367500 === 525000,
+    JSON.stringify(fee5000),
+  );
+
+  // Odd-cent case where independent rounding fails on the COMMISSION side:
+  // a $1.50 total has a $0.15 commission; M1 escrow $0.45 / M2 $1.05.
+  // Independent rounding gives $0.05 + $0.11 = $0.16 — a cent over.
+  const comm150 = splitAcrossMilestones(15, 45, 105);
+  check(
+    "$1.50 commission → M1 $0.05 / M2 $0.10, summing exactly to $0.15",
+    comm150.m1 === 5 && comm150.m2 === 10 && comm150.m1 + comm150.m2 === 15,
+    JSON.stringify(comm150),
+  );
+  check(
+    "old independent rounding would have given M2 $0.11 (the 1¢ bug)",
+    Math.round((15 * 105) / 150) === 11,
+  );
+
+  // Sweep: for a wide range of totals, the fee and commission splits both
+  // sum exactly, and each part stays within a cent of its proportional
+  // share (the rounding error is absorbed by M2, never invented or lost).
+  let sweepBad = 0;
+  for (let total = 101; total <= 10000; total += 13) {
+    const split = computeSplit(total, 1000, 500);
+    const m1 = Math.round((total * 30) / 100);
+    const m2 = total - m1;
+    for (const [name, fee] of [["fee", split.customerFeeCents], ["commission", split.proCommissionCents]] as const) {
+      const s = splitAcrossMilestones(fee, m1, m2);
+      const prop1 = (fee * m1) / total;
+      const prop2 = (fee * m2) / total;
+      if (s.m1 + s.m2 !== fee || Math.abs(s.m1 - prop1) > 1 || Math.abs(s.m2 - prop2) > 1) {
+        sweepBad++;
+        if (sweepBad <= 3) console.log(`  sweep failure: total=${total} ${name} fee=${fee} m1=${m1} m2=${m2} split=${JSON.stringify(s)}`);
+      }
+    }
+  }
+  check("sweep over 762 totals: every fee/commission split sums exactly", sweepBad === 0, `${sweepBad} bad`);
+}
+
 async function main() {
   diffTests();
   await scenarioTests();
@@ -891,6 +984,7 @@ async function main() {
   await talentFreshnessTests();
   phaseBDiffTests();
   phaseBFlowTests();
+  milestoneSplitTests();
   if (failures > 0) {
     console.error(`\n${failures} check(s) FAILED`);
     process.exit(1);

@@ -10,7 +10,7 @@ import { hashPassword, sha256Hex, verifyPassword } from "@/lib/password";
 import { adapter, db, findJob, findUserByEmail, acceptedBid, milestonesForJob, notify, audit, matchProsForJob, matchTalentForJob, profileByUserId, talentProfileByUserId, directoryListingById, milestone1Funded, findApplication, findPackage, applicationsForJob } from "@/lib/store";
 import { acceptApplicationInStore, acceptBidInStore, bookPackageInStore, canBidOnJob, createPackageInStore, parseJobType, setApplicationStatusInStore, submitApplicationInStore, validatePackageInput, JOB_TYPE_LABELS } from "@/lib/phase-b";
 import { canChat, isJobCustomer, isJobPro } from "@/lib/policy";
-import { computeSplit, maskContacts, money, nowIso, roundCoord, slugify, uid, GAINESVILLE_CENTER } from "@/lib/utils";
+import { computeSplit, maskContacts, milestoneShare, money, nowIso, roundCoord, slugify, uid, GAINESVILLE_CENTER } from "@/lib/utils";
 import { deleteResumeFile, uploadResume, validateResumeFile } from "@/lib/storage";
 import { config, mergeTalentCategories } from "@/lib/config";
 import { chargeToEscrow, createConnectAccount, createConnectAccountLink, getStripe, refundPaymentIntent, runBackgroundCheck, sendSms, stripeKeyKind, transferToPro } from "@/lib/adapters";
@@ -409,8 +409,15 @@ export async function fundMilestoneAction(fd: FormData) {
     redirect(jobId ? `/dashboard/customer/jobs/${jobId}/pay?error=payment` : "/dashboard/customer");
   }
   if (!isJobCustomer(user, job) || ms.status !== "UNFUNDED") redirect("/dashboard/customer");
-  const feeShare = Math.round((bid.customerFeeCents * ms.amountCents) / bid.totalAmountCents);
-  const commissionShare = Math.round((bid.proCommissionCents * ms.amountCents) / bid.totalAmountCents);
+  // Per-milestone fee/commission shares use milestoneShare(), not an
+  // independent round() per milestone: M1 is the rounded proportional
+  // share and M2 is the remainder (total − M1), so the two shares sum
+  // exactly to the bid totals. Rounding both independently was off by a
+  // cent on the $99 package ($1.49 + $3.47 = $4.96 against a $4.95 fee),
+  // so the pay page showed parts that didn't add up to the stated total.
+  const mss = milestonesForJob(job.id);
+  const feeShare = milestoneShare(bid.customerFeeCents, mss, ms.seq);
+  const commissionShare = milestoneShare(bid.proCommissionCents, mss, ms.seq);
   const charge = await chargeToEscrow(job.id, ms.amountCents + feeShare, { milestoneId: ms.id }).catch((e) => {
     console.error("[localent] chargeToEscrow failed", e);
     return null;
@@ -469,7 +476,11 @@ async function releaseMilestone(msId: string, actor: User): Promise<boolean> {
   const acct = db().proPayoutAccounts.find((a) => a.userId === bid.proId);
   let t: Awaited<ReturnType<typeof transferToPro>>;
   try {
-    t = await transferToPro(acct?.stripeAccountId ?? (config.demoMode ? "acct_demo" : `acct_pending_${bid.proId}`), ms.amountCents - Math.round((bid.proCommissionCents * ms.amountCents) / bid.totalAmountCents), { jobId: job.id, milestoneId: ms.id });
+    // Transfer the ledger's net for this milestone: escrow minus the same
+    // milestoneShare() commission the funding action ledgered, so the
+    // transfer and the payments row can never disagree by a cent.
+    const commissionShare = milestoneShare(bid.proCommissionCents, milestonesForJob(job.id), ms.seq);
+    t = await transferToPro(acct?.stripeAccountId ?? (config.demoMode ? "acct_demo" : `acct_pending_${bid.proId}`), ms.amountCents - commissionShare, { jobId: job.id, milestoneId: ms.id });
   } catch (e) {
     console.error("[localent] transferToPro failed", e);
     return false;

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireRole } from "@/lib/session";
 import { db, profileByUserId, matchProsForJob, milestonesForJob, proRating, appointmentForJob } from "@/lib/store";
-import { money, fmtDate } from "@/lib/utils";
+import { milestoneShare, money, fmtDate } from "@/lib/utils";
 import { StatusPill, TierBadge } from "@/components/ui";
 import { ProNav } from "@/components/DashNav";
 
@@ -15,7 +15,10 @@ export default async function ProOverview() {
   const pendingNet = activeJobs.reduce((s, j) => {
     const bid = myBids.find((b) => b.jobId === j.id && b.status === "ACCEPTED");
     if (!bid) return s;
-    return s + milestonesForJob(j.id).filter((m) => m.status === "HELD").reduce((x, m) => x + (m.amountCents - Math.round((bid.proCommissionCents * m.amountCents) / bid.totalAmountCents)), 0);
+    const mss = milestonesForJob(j.id);
+    // Net of commission per milestone via milestoneShare() (M2 = total − M1)
+    // so the two nets sum exactly to the bid net.
+    return s + mss.filter((m) => m.status === "HELD").reduce((x, m) => x + (m.amountCents - milestoneShare(bid.proCommissionCents, mss, m.seq)), 0);
   }, 0);
   const rating = proRating(user.id);
   const notes = db().notifications.filter((x) => x.userId === user.id).slice(-5).reverse();

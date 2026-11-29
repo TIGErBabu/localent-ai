@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import type Stripe from "stripe";
 import { getStripe } from "@/lib/adapters";
-import { adapter, db } from "@/lib/store";
-import { nowIso, uid } from "@/lib/utils";
+import { adapter, db, milestonesForJob } from "@/lib/store";
+import { milestoneShare, nowIso, uid } from "@/lib/utils";
 
 // Stripe webhook — the ONLY place live payment state is confirmed (blueprint
 // §1/§4.2: webhooks, never browser redirects). Signature-verified with
@@ -51,10 +51,13 @@ export async function POST(req: NextRequest) {
           // ledgered (e.g. the funding action's own write failed after
           // confirmation). Create the payments row with the same split math
           // fundMilestoneAction uses, so milestone and ledger can't disagree.
+          // Shares use milestoneShare() (M2 = total − M1), not independent
+          // rounding, so the two fee shares sum exactly to the bid fee.
           const bid = db().bids.find((b) => b.id === ms.bidId);
           if (bid) {
-            const feeShare = Math.round((bid.customerFeeCents * ms.amountCents) / bid.totalAmountCents);
-            const commissionShare = Math.round((bid.proCommissionCents * ms.amountCents) / bid.totalAmountCents);
+            const mss = milestonesForJob(ms.jobId);
+            const feeShare = milestoneShare(bid.customerFeeCents, mss, ms.seq);
+            const commissionShare = milestoneShare(bid.proCommissionCents, mss, ms.seq);
             db().payments.push({ id: uid("pay"), jobId: ms.jobId, milestoneId: ms.id, paymentIntentId: pi.id, transferId: null, grossCents: ms.amountCents + feeShare, customerFeeCents: feeShare, commissionCents: commissionShare, netCents: ms.amountCents - commissionShare, status: "HELD", createdAt: nowIso() });
           }
         }

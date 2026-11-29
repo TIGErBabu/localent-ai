@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireRole } from "@/lib/session";
 import { findJob, acceptedBid, milestonesForJob, proName } from "@/lib/store";
-import { money } from "@/lib/utils";
+import { milestoneShare, money } from "@/lib/utils";
 import { config } from "@/lib/config";
 import { CustomerNav } from "@/components/DashNav";
 import { fundMilestoneAction } from "@/app/actions";
@@ -35,7 +35,11 @@ export default async function CustomerPayPage({ params, searchParams }: { params
       )}
       <div className="mt-6 space-y-4">
         {milestones.map((m) => {
-          const feeShare = bid ? Math.round((bid.customerFeeCents * m.amountCents) / bid.totalAmountCents) : 0;
+          // Fee shares use milestoneShare() (M2 = total − M1), so the two
+          // milestone fees sum exactly to the bid fee — independent
+          // rounding was off by a cent on the $99 package ($1.49 + $3.47
+          // = $4.96 against a $4.95 fee).
+          const feeShare = bid ? milestoneShare(bid.customerFeeCents, milestones, m.seq) : 0;
           const total = m.amountCents + feeShare;
           return (
             <section key={m.id} className="card p-5">

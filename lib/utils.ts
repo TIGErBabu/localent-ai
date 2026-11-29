@@ -1,3 +1,39 @@
+export interface MilestoneSplit { m1: number; m2: number; }
+/**
+ * Split a bid-level total (a customer fee or a pro commission) across the
+ * two milestones so the parts sum EXACTLY to the total. M1 takes its
+ * proportional share rounded to the cent; M2 takes the remainder
+ * (total − M1). Rounding both independently can be off by a cent — a
+ * $4.95 customer fee split 30/70 rounds to $1.49 + $3.47 = $4.96, one
+ * cent MORE than the fee, so the pay page shows parts that don't add up
+ * to the stated total (observed live 2026-11-29 on the $99 package:
+ * $31.19 + $72.77 = $103.96 against a $103.95 total). The two-milestone
+ * 30/70 shape is the only one that exists (see newMilestones in
+ * lib/phase-b.ts), so M1 is always the rounded share and M2 the rest.
+ * When only one milestone amount is nonzero, that milestone takes the
+ * whole total — the degenerate single-milestone case still sums exactly.
+ */
+export function splitAcrossMilestones(totalCents: number, m1AmountCents: number, m2AmountCents: number): MilestoneSplit {
+  const bidTotal = m1AmountCents + m2AmountCents;
+  if (bidTotal <= 0) return { m1: 0, m2: 0 };
+  const m1 = Math.round((totalCents * m1AmountCents) / bidTotal);
+  return { m1, m2: totalCents - m1 };
+}
+/** The share of `totalCents` belonging to one milestone (seq 1 or 2),
+ * looked up from the job's milestone list. Same exact-sum rule as
+ * splitAcrossMilestones. */
+export function milestoneShare(
+  totalCents: number,
+  milestones: { seq: number; amountCents: number }[],
+  seq: number,
+): number {
+  const split = splitAcrossMilestones(
+    totalCents,
+    milestones.find((m) => m.seq === 1)?.amountCents ?? 0,
+    milestones.find((m) => m.seq === 2)?.amountCents ?? 0,
+  );
+  return seq === 1 ? split.m1 : split.m2;
+}
 export function money(cents: number): string {
   return (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: cents % 100 === 0 ? 0 : 2 });
 }

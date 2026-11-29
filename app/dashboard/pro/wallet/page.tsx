@@ -1,7 +1,7 @@
 import { requireRole } from "@/lib/session";
 import { db, milestonesForJob } from "@/lib/store";
 import { config } from "@/lib/config";
-import { money, fmtDate } from "@/lib/utils";
+import { milestoneShare, money, fmtDate } from "@/lib/utils";
 import { ProNav } from "@/components/DashNav";
 import { connectPayoutsAction } from "@/app/actions";
 
@@ -12,7 +12,12 @@ export default async function ProWalletPage({ searchParams }: { searchParams: Pr
   const myJobIds = db().bids.filter((b) => b.proId === user.id && b.status === "ACCEPTED").map((b) => b.jobId);
   const myJobs = db().jobPosts.filter((j) => myJobIds.includes(j.id));
   const myMilestones = myJobs.flatMap((j) => milestonesForJob(j.id).map((m) => ({ job: j, ms: m, bid: db().bids.find((b) => b.id === m.bidId)! })));
-  const netOf = (m: { amountCents: number }, bid: { proCommissionCents: number; totalAmountCents: number }) => m.amountCents - Math.round((bid.proCommissionCents * m.amountCents) / bid.totalAmountCents);
+  // Net of commission per milestone, via milestoneShare() (M2 = total − M1)
+  // so the two nets sum exactly to the bid net — independent rounding was
+  // off by a cent on some totals (e.g. a $1.50 bid: $0.05 + $0.11 = $0.16
+  // against a $0.15 commission).
+  const netOf = (x: { ms: { seq: number; amountCents: number }; bid: { proCommissionCents: number }; job: { id: string } }) =>
+    x.ms.amountCents - milestoneShare(x.bid.proCommissionCents, milestonesForJob(x.job.id), x.ms.seq);
   const held = myMilestones.filter((x) => x.ms.status === "HELD");
   const released = myMilestones.filter((x) => x.ms.status === "RELEASED");
   return (
@@ -42,17 +47,17 @@ export default async function ProWalletPage({ searchParams }: { searchParams: Pr
       <div className="mt-4 grid gap-4 md:grid-cols-2">
         <section className="card p-5">
           <h3 className="font-bold text-slate-900">In escrow — your net</h3>
-          <p className="mt-1 text-3xl font-extrabold text-trust">{money(held.reduce((s, x) => s + netOf(x.ms, x.bid), 0))}</p>
+          <p className="mt-1 text-3xl font-extrabold text-trust">{money(held.reduce((s, x) => s + netOf(x), 0))}</p>
           <ul className="mt-3 space-y-2 text-sm">
-            {held.map((x) => <li key={x.ms.id} className="flex justify-between"><span>{x.job.title} · M{x.ms.seq}</span><strong>{money(netOf(x.ms, x.bid))}</strong></li>)}
+            {held.map((x) => <li key={x.ms.id} className="flex justify-between"><span>{x.job.title} · M{x.ms.seq}</span><strong>{money(netOf(x))}</strong></li>)}
             {held.length === 0 && <li className="text-slate-500">Nothing held right now.</li>}
           </ul>
         </section>
         <section className="card p-5">
           <h3 className="font-bold text-slate-900">Released to you</h3>
-          <p className="mt-1 text-3xl font-extrabold text-trust">{money(released.reduce((s, x) => s + netOf(x.ms, x.bid), 0))}</p>
+          <p className="mt-1 text-3xl font-extrabold text-trust">{money(released.reduce((s, x) => s + netOf(x), 0))}</p>
           <ul className="mt-3 space-y-2 text-sm">
-            {released.map((x) => <li key={x.ms.id} className="flex justify-between"><span>{x.job.title} · M{x.ms.seq} · {fmtDate(x.ms.createdAt)}</span><strong>{money(netOf(x.ms, x.bid))}</strong></li>)}
+            {released.map((x) => <li key={x.ms.id} className="flex justify-between"><span>{x.job.title} · M{x.ms.seq} · {fmtDate(x.ms.createdAt)}</span><strong>{money(netOf(x))}</strong></li>)}
             {released.length === 0 && <li className="text-slate-500">No releases yet — complete a job to see your first payout.</li>}
           </ul>
         </section>
