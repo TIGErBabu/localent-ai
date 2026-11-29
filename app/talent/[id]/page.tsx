@@ -1,13 +1,16 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { db, findUser, talentProfileById } from "@/lib/store";
+import { adapter, db, findUser, talentProfileById } from "@/lib/store";
 import { getSessionUser } from "@/lib/session";
 import { categoryLabel } from "@/lib/config";
 import { Empty } from "@/components/ui";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const { id } = await params;
+  // Same freshness gate as the page body (see below): metadata reads the
+  // profile before any session exists, so it must re-hydrate first.
+  await adapter.ensureReady();
   const p = talentProfileById(id);
   const user = p ? findUser(p.userId) : undefined;
   return { title: user ? `${user.name} — Localent talent` : "Talent profile" };
@@ -15,6 +18,12 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 
 export default async function TalentProfilePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  // Freshness gate FIRST: hydrate() replaces the cache wholesale, so a
+  // profile object grabbed before ensureReady() stays stale even after the
+  // refresh. The old order read talentProfileById() here and only then
+  // called getSessionUser() (which gates) — a just-edited profile rendered
+  // stale categories, and a just-created one could 404 on a stale instance.
+  await adapter.ensureReady();
   const p = talentProfileById(id);
   if (!p) notFound();
   const user = findUser(p.userId);

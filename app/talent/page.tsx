@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { db, findUser } from "@/lib/store";
+import { adapter, db, findUser } from "@/lib/store";
 import { categoryLabel, config, talentCategoryOptions } from "@/lib/config";
 import { matchesScope, normalizeSearchText, parseScope, scopeLabel, SEARCH_SCOPES } from "@/lib/utils";
 import { Empty } from "@/components/ui";
@@ -16,6 +16,14 @@ export default async function TalentSearchPage({
   searchParams: Promise<{ q?: string; category?: string; scope?: string }>;
 }) {
   const sp = await searchParams;
+  // Freshness gate: this page is public (no session), so unlike every other
+  // read path it never passed through getSessionUser()'s ensureReady() —
+  // a warm serverless instance served its pre-save snapshot for ~2 minutes
+  // after a talent saved a new custom role (observed live: "Prompt
+  // Engineer" searched 0 results at 0 and 1 min, 1 result at 2 min).
+  // Re-hydrate past the TTL before trusting db() — the same pattern the
+  // jobs pages got in ea0c6f6. For the in-memory adapter this is a no-op.
+  await adapter.ensureReady();
   const q = (sp.q ?? "").trim();
   const category = (sp.category ?? "").trim();
   const scope = parseScope(sp.scope);

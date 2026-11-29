@@ -18,8 +18,19 @@
 //  3. Freshness: ensureReady() re-hydrates after the TTL so an instance
 //     sees rows created after it booted (the stale-snapshot action
 //     swallow), while never erasing unflushed mutations.
+//  4. Talent search freshness: the /talent page had NO ensureReady() gate
+//     (it never passes through getSessionUser()), so a custom role saved
+//     on one instance stayed invisible in search — and in the category
+//     dropdown, which is built from the same stale snapshot — on another
+//     instance for ~2 minutes (observed live 2026-11-29: "Prompt Engineer"
+//     searched 0 results at 0 and 1 min, 1 result at 2 min). The gate the
+//     page now awaits must make the role visible on the very next request,
+//     and the dropdown must be built from the FULL profile list so a
+//     0-result search still offers the role.
 
 import { PrismaDataAdapter } from "../lib/prisma-adapter";
+import { categoryLabel, talentCategoryOptions } from "../lib/config";
+import { normalizeSearchText } from "../lib/utils";
 import {
   computeStoreDiff,
   DELEGATE_BY_KEY,
@@ -536,10 +547,136 @@ async function freshnessTests() {
   await e.disconnect();
 }
 
+// ─── Part 4: talent search freshness (custom-role save → search) ──────────
+// Reproduces the live 2026-11-29 defect with two instances over the shared
+// fake DB: S serves /talent searches, W saves the profile edit. Without the
+// ensureReady() gate the /talent page now awaits, S keeps serving its
+// hydrate-time snapshot — the new role is invisible to keyword search AND
+// to the category dropdown (both read the same snapshot), until the
+// instance is recycled minutes later. With the gate, the very next request
+// sees it. The dropdown check also pins that options come from the FULL
+// profile list: a 0-result search must still offer the role.
+
+function talentProfileRow(id: string, userId: string, categories: string[]): Row {
+  return {
+    id, userId,
+    headline: "Software Developer - test account",
+    bio: "Test talent.",
+    skillsArray: ["Python", "TypeScript"],
+    categories: [...categories],
+    yearsExperience: 0,
+    serviceRadiusMiles: 25,
+    locationLat: 29.6516, locationLng: -82.3248, locationLabel: "Gainesville, FL",
+    resumeStorageKey: null, resumeFileName: null, resumeUploadedAt: null,
+    createdAt: T0,
+  };
+}
+
+// The /talent page's filter, reduced to the category/label part of the
+// haystack: categories plus their prettified labels, normalized the same way.
+function categoryHaystack(profile: { categories: string[] }): string {
+  return normalizeSearchText(
+    [...profile.categories, ...profile.categories.map((c) => categoryLabel(c))].join(" "),
+  );
+}
+
+async function talentFreshnessTests() {
+  console.log("talent search freshness (custom-role save → search visibility):");
+  const fake = new FakePrisma();
+  fake.seed("user", "id", {
+    id: "u-talent", email: "talent@test.dev", passwordHash: "h", role: "TALENT",
+    name: "Test Talent", phoneNumber: null, phoneVerified: false, createdAt: T0,
+  });
+  fake.seed("talentProfile", "id", talentProfileRow("tp1", "u-talent", ["software-developer"]));
+  const factory = async () => fake.asClient();
+
+  // S = the instance serving /talent searches; W = the instance saving the edit.
+  const s = new PrismaDataAdapter(factory);
+  await s.ready;
+  const w = new PrismaDataAdapter(factory);
+  await w.ready;
+  check(
+    "S hydrated the pre-edit profile",
+    s.data().talentProfiles.length === 1 &&
+      s.data().talentProfiles[0].categories.join(",") === "software-developer",
+  );
+
+  // W (the save path) adds the genuinely custom role and flushes it.
+  const wp = w.data().talentProfiles.find((p) => p.id === "tp1")!;
+  wp.categories = [...wp.categories, "prompt-engineer"];
+  await w.flush();
+  check(
+    "writer flush persisted the custom role to the DB",
+    (fake.get("talentProfile", "tp1")?.categories as string[] | undefined)?.includes("prompt-engineer") === true,
+  );
+
+  // OLD page behavior (no ensureReady): S reads its own cache directly.
+  const stale = s.data().talentProfiles.find((p) => p.id === "tp1")!;
+  check(
+    "BUG REPRO: S without ensureReady still lacks the new role",
+    !stale.categories.includes("prompt-engineer"),
+  );
+  check(
+    "BUG REPRO: keyword search 'Prompt Engineer' misses on the stale snapshot",
+    !categoryHaystack(stale).includes(normalizeSearchText("Prompt Engineer")),
+  );
+  check(
+    "BUG REPRO: dropdown options from the stale snapshot lack the role",
+    !talentCategoryOptions(s.data().talentProfiles).some((o) => o.slug === "prompt-engineer"),
+  );
+
+  // NEW page behavior: gate first, then read.
+  (s as unknown as { lastHydratedAt: number }).lastHydratedAt = 0;
+  await s.ensureReady();
+  const fresh = s.data().talentProfiles.find((p) => p.id === "tp1")!;
+  check(
+    "ensureReady after TTL: new role visible",
+    fresh.categories.includes("prompt-engineer"),
+  );
+  check(
+    "keyword search 'Prompt Engineer' hits after the gate",
+    categoryHaystack(fresh).includes(normalizeSearchText("Prompt Engineer")),
+  );
+  const opts = talentCategoryOptions(s.data().talentProfiles);
+  check(
+    "dropdown lists prompt-engineer exactly once",
+    opts.filter((o) => o.slug === "prompt-engineer").length === 1,
+  );
+
+  // Dropdown stability: options come from the FULL profile list, so a
+  // 0-result search still offers the role (it must never track the
+  // filtered set).
+  const zeroResult = s.data().talentProfiles.filter((p) =>
+    normalizeSearchText(p.headline ?? "").includes(normalizeSearchText("zzz-no-match")),
+  );
+  check("0-result filter models an empty search page", zeroResult.length === 0);
+  check(
+    "dropdown from the full list still offers the role on a 0-result view",
+    talentCategoryOptions(s.data().talentProfiles).some((o) => o.slug === "prompt-engineer"),
+  );
+
+  // A brand-new profile (the /talent/[id] 404 case): seeded after S booted.
+  fake.seed("talentProfile", "id", talentProfileRow("tp2", "u-talent", ["drone-engineer"]));
+  check(
+    "new profile invisible on the stale snapshot",
+    !s.data().talentProfiles.some((p) => p.id === "tp2"),
+  );
+  (s as unknown as { lastHydratedAt: number }).lastHydratedAt = 0;
+  await s.ensureReady();
+  check(
+    "new profile visible after the gate (no 404 on a fresh profile)",
+    s.data().talentProfiles.some((p) => p.id === "tp2"),
+  );
+
+  await s.disconnect();
+  await w.disconnect();
+}
+
 async function main() {
   diffTests();
   await scenarioTests();
   await freshnessTests();
+  await talentFreshnessTests();
   if (failures > 0) {
     console.error(`\n${failures} check(s) FAILED`);
     process.exit(1);
