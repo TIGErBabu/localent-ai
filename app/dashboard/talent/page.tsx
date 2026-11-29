@@ -1,22 +1,24 @@
 import Link from "next/link";
 import { requireRole } from "@/lib/session";
-import { db, talentProfileByUserId } from "@/lib/store";
+import { applicationsForTalent, db, findJob, talentProfileByUserId } from "@/lib/store";
 import { categoryLabel } from "@/lib/config";
+import { money } from "@/lib/utils";
 import { TalentNav } from "@/components/DashNav";
-import { Empty } from "@/components/ui";
+import { Empty, JobTypeBadge, StatusPill } from "@/components/ui";
 
 export default async function TalentDashboardPage() {
   const user = await requireRole("TALENT");
   const p = talentProfileByUserId(user.id);
   const unread = db().notifications.filter((x) => x.userId === user.id && !x.read);
+  const myApplications = applicationsForTalent(user.id);
 
   return (
     <div className="mx-auto max-w-3xl">
       <TalentNav active="overview" />
       <h1 className="text-2xl font-extrabold text-slate-900">Welcome, {user.name.split(" ")[0]}</h1>
       <p className="mt-1 text-sm text-slate-500">
-        Your talent profile is live in the Localent directory. Job posts and applications open in the next
-        phase — for now, keep your profile and resume sharp.
+        Your talent profile is live in the Localent directory. Browse open jobs and contracts, apply
+        with your profile and resume, and track every application here.
       </p>
 
       {unread.length > 0 && (
@@ -77,11 +79,42 @@ export default async function TalentDashboardPage() {
       )}
 
       <section className="card mt-4 p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <h2 className="font-bold text-slate-900">My applications ({myApplications.length})</h2>
+          <Link href="/jobs" className="btn-trust text-sm">Browse open jobs</Link>
+        </div>
+        {myApplications.length === 0 ? (
+          <p className="mt-2 text-sm text-slate-500">No applications yet — employers post jobs and contracts every week. Your resume goes with each application automatically.</p>
+        ) : (
+          <ul className="mt-3 space-y-3">
+            {myApplications.map((a) => {
+              const job = findJob(a.jobId);
+              if (!job) return null;
+              return (
+                <li key={a.id} className="rounded-xl bg-slate-50 px-4 py-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <Link href={`/jobs/${job.id}`} className="font-semibold text-slate-900 hover:text-trust">{job.title}</Link>
+                    <span className="flex gap-1.5"><JobTypeBadge type={job.type} /><StatusPill status={job.status} /></span>
+                  </div>
+                  <p className="mt-1 text-sm text-slate-600">
+                    Application: <span className="font-bold text-slate-800">{a.status}</span>
+                    {a.proposedAmountCents !== null ? ` · Proposed ${money(a.proposedAmountCents)}` : " · Pay to discuss"}
+                    {` · Budget ${money(job.budgetMinCents)}–${money(job.budgetMaxCents)}`}
+                  </p>
+                  <p className="mt-1 line-clamp-2 text-sm text-slate-500">“{a.coverNote}”</p>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <section className="card mt-4 p-6">
         <h2 className="font-bold text-slate-900">What&apos;s next</h2>
         <ul className="mt-3 space-y-2 text-sm text-slate-600">
-          <li>• <strong className="text-slate-800">Phase B — job posts & applications:</strong> employers post jobs and you apply with your profile and resume.</li>
+          <li>• <strong className="text-slate-800">Phase B — job posts &amp; applications (live):</strong> employers post jobs and you apply with your profile and resume.</li>
           <li>• <strong className="text-slate-800">Phase C — open gigs:</strong> anyone can take low-risk local tasks, with escrow protecting every payment.</li>
-          <li>• <strong className="text-slate-800">Phase D — contracts & talent search:</strong> employers search the full talent database by skill and location.</li>
+          <li>• <strong className="text-slate-800">Phase D — contracts &amp; talent search:</strong> employers search the full talent database by skill and location.</li>
         </ul>
       </section>
     </div>

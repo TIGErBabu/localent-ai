@@ -9,7 +9,7 @@ import { submitBidAction } from "@/app/actions";
 export default async function ProLeadsPage() {
   const user = await requireRole("PRO");
   const profile = profileByUserId(user.id);
-  const open = db().jobPosts.filter((j) => j.status === "OPEN");
+  const open = db().jobPosts.filter((j) => j.status === "OPEN" && j.type !== "JOB"); // JOB posts take talent applications, never pro bids
   const leads = profile
     ? open.map((j) => ({ job: j, match: matchProsForJob(j).find((m) => m.profile.userId === user.id), myBid: db().bids.find((b) => b.jobId === j.id && b.proId === user.id) }))
         .filter((x) => x.match || x.myBid)

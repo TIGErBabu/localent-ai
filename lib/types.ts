@@ -14,6 +14,12 @@ export type DisputeStatus = "OPEN" | "RESOLVED_RELEASE" | "RESOLVED_REFUND";
 export type ReportStatus = "OPEN" | "REVIEWED" | "DISMISSED";
 export type ClaimStatus = "UNCLAIMED" | "PENDING" | "CLAIMED";
 export type DirectoryClaimStatus = "PENDING" | "APPROVED" | "REJECTED";
+// Phase B: what kind of post this is. GIG = one-off home task (pro bids,
+// as before); CONTRACT = multi-week / retainer-style (pros bid, talent
+// may apply); JOB = employment-style posting (talent applies). Poster stays
+// the CUSTOMER role; a JOB-type post is an employer post.
+export type JobType = "GIG" | "CONTRACT" | "JOB";
+export type ApplicationStatus = "PENDING" | "SHORTLISTED" | "ACCEPTED" | "DECLINED";
 
 export interface User {
   id: string; email: string; passwordHash: string; // demo-only plaintext marker, see README
@@ -30,7 +36,7 @@ export interface JobPost {
   id: string; customerId: string; title: string; category: string; description: string;
   budgetMinCents: number; budgetMaxCents: number;
   locationLat: number; locationLng: number; locationLabel: string; // rounded public coords
-  status: JobStatus; preferredDate: string | null; matchedProLimit: number;
+  status: JobStatus; type: JobType; preferredDate: string | null; matchedProLimit: number;
   completionCode: string | null; // DEMO MODE only: plaintext so the customer can read it. Production path leaves this null.
   completionCodeHash: string | null; // sha256 of the code — always set when a code is issued (production source of truth)
   completionRequestedAt: string | null; createdAt: string;
@@ -92,10 +98,33 @@ export interface DirectoryClaim {
   id: string; listingId: string; userId: string; note: string | null; status: DirectoryClaimStatus;
   createdAt: string; reviewedAt: string | null; reviewedByAdminId: string | null;
 }
+// Phase B: a talent's application to a JOB/CONTRACT post. Kept separate
+// from Bid on purpose — applications may carry no price yet ("interested,
+// discuss pay"), and bending bid-shaped money fields (commission,
+// milestones, expiry) around them would touch the proven escrow path.
+// Accepting one creates a real ACCEPTED Bid (see lib/phase-b.ts) and the
+// existing milestone/escrow flow runs unchanged from there. The resume is
+// NOT copied here — the employer reads it from the talent's profile, so
+// it stays current if the talent re-uploads.
+export interface Application {
+  id: string; jobId: string; talentId: string;
+  coverNote: string; proposedAmountCents: number | null;
+  status: ApplicationStatus; createdAt: string;
+}
+// Phase B: a fixed-price template for a simple, predictable job. A
+// template, not a job — "Book now" creates a GIG JobPost at the fixed
+// price plus an auto-ACCEPTED Bid from the owner (lib/phase-b.ts), and
+// the normal escrow/completion flow runs unchanged. Pro-only in Phase B;
+// the category allowlist lives in lib/config.ts (SERVICE_PACKAGE_CATEGORIES).
+export interface ServicePackage {
+  id: string; ownerId: string; category: string; title: string; description: string;
+  fixedPriceCents: number; active: boolean; createdAt: string;
+}
 
 export interface StoreData {
   users: User[]; companyProfiles: CompanyProfile[]; talentProfiles: TalentProfile[];
   directoryListings: DirectoryListing[]; directoryClaims: DirectoryClaim[];
+  applications: Application[]; servicePackages: ServicePackage[];
   jobPosts: JobPost[]; jobPrivateDetails: JobPrivateDetails[];
   appointments: Appointment[]; proAvailability: ProAvailability[]; bids: Bid[]; chatMessages: ChatMessage[];
   reviews: Review[]; paymentMilestones: PaymentMilestone[]; changeOrders: ChangeOrder[]; jobEvidence: JobEvidence[];

@@ -27,10 +27,24 @@
 //     page now awaits must make the role visible on the very next request,
 //     and the dropdown must be built from the FULL profile list so a
 //     0-result search still offers the role.
+//  5. Phase B: applications + service packages participate in the same
+//     snapshot diff (new tables, job type change), the cent-exact fee
+//     split holds for a $99 package ($9.90 commission / $4.95 fee /
+//     $89.10 net) and for the existing $180 bid regression ($18.00 /
+//     $9.00 / $162.00 net), and the store-level flows (talent applies →
+//     employer accepts → milestones; package "Book now" → job + accepted
+//     bid at the exact fixed price) mutate exactly the rows they should.
 
 import { PrismaDataAdapter } from "../lib/prisma-adapter";
 import { categoryLabel, talentCategoryOptions } from "../lib/config";
-import { normalizeSearchText } from "../lib/utils";
+import { computeSplit, normalizeSearchText } from "../lib/utils";
+import { buildSeed } from "../lib/seed";
+import {
+  acceptApplicationInStore,
+  bookPackageInStore,
+  submitApplicationInStore,
+} from "../lib/phase-b";
+import { matchTalentForJob } from "../lib/store";
 import {
   computeStoreDiff,
   DELEGATE_BY_KEY,
@@ -181,7 +195,7 @@ function diffTests() {
     id: "j1", customerId: "u1", title: "Leak", category: "plumbing",
     description: "d", budgetMinCents: 100, budgetMaxCents: 200,
     locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
-    status: "OPEN", preferredDate: "2026-11-20", matchedProLimit: 5,
+    status: "OPEN", type: "GIG", preferredDate: "2026-11-20", matchedProLimit: 5,
     completionCode: null, completionCodeHash: null,
     completionRequestedAt: null, createdAt: "2026-11-16T10:00:00.000Z",
   });
@@ -672,11 +686,211 @@ async function talentFreshnessTests() {
   await w.disconnect();
 }
 
+// ─── Part 5: Phase B (applications + packages) ─────────────────────────────
+
+function phaseBDiffTests() {
+  console.log("Phase B diff (applications, packages, job type):");
+  const base: StoreData = emptyStoreData();
+  base.users.push({
+    id: "u1", email: "a@test.dev", passwordHash: "h", role: "CUSTOMER",
+    name: "A", phoneNumber: null, phoneVerified: false,
+    createdAt: "2026-11-16T10:00:00.000Z",
+  });
+  base.jobPosts.push({
+    id: "j1", customerId: "u1", title: "Hire a dev", category: "software-developer",
+    description: "d", budgetMinCents: 400000, budgetMaxCents: 600000,
+    locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
+    status: "OPEN", type: "JOB", preferredDate: "2026-12-07", matchedProLimit: 5,
+    completionCode: null, completionCodeHash: null,
+    completionRequestedAt: null, createdAt: "2026-11-16T10:00:00.000Z",
+  });
+  const totalOps = (d: ReturnType<typeof computeStoreDiff>) =>
+    Object.values(d).reduce(
+      (n, t) => n + t.upserts.length + t.deleteIds.length,
+      0,
+    );
+
+  const applied = structuredClone(base);
+  applied.applications.push({
+    id: "app1", jobId: "j1", talentId: "u-talent", coverNote: "I can do this",
+    proposedAmountCents: 500000, status: "PENDING", createdAt: "2026-11-16T10:05:00.000Z",
+  });
+  const d1 = computeStoreDiff(base, applied);
+  check(
+    "new application → exactly one upsert in applications",
+    d1.applications.upserts.length === 1 && totalOps(d1) === 1,
+  );
+
+  const packaged = structuredClone(base);
+  packaged.servicePackages.push({
+    id: "pkg1", ownerId: "u1", category: "plumbing", title: "Drain cleaning",
+    description: "One drain cleared.", fixedPriceCents: 9900, active: true,
+    createdAt: "2026-11-16T10:05:00.000Z",
+  });
+  const d2 = computeStoreDiff(base, packaged);
+  check(
+    "new package → exactly one upsert in servicePackages",
+    d2.servicePackages.upserts.length === 1 && totalOps(d2) === 1,
+  );
+
+  const retyped = structuredClone(base);
+  retyped.jobPosts[0].type = "CONTRACT";
+  const d3 = computeStoreDiff(base, retyped);
+  check(
+    "job type change GIG→CONTRACT → exactly one upsert in jobPosts",
+    d3.jobPosts.upserts.length === 1 && totalOps(d3) === 1,
+  );
+
+  const shortlisted = structuredClone(applied);
+  shortlisted.applications[0].status = "SHORTLISTED";
+  const d4 = computeStoreDiff(applied, shortlisted);
+  check(
+    "application shortlist → exactly one upsert in applications",
+    d4.applications.upserts.length === 1 && totalOps(d4) === 1,
+  );
+
+  // Fee split, cent-exact, on the Phase B package price and the existing
+  // $180 bid regression ($162 net / $9 fee / $189 total).
+  const pkgSplit = computeSplit(9900, 1000, 500);
+  check(
+    "$99 package → $9.90 commission, $4.95 fee, $89.10 net, $103.95 total",
+    pkgSplit.proCommissionCents === 990 &&
+      pkgSplit.customerFeeCents === 495 &&
+      pkgSplit.netPayoutCents === 8910 &&
+      pkgSplit.customerTotalCents === 10395,
+    JSON.stringify(pkgSplit),
+  );
+  const bidSplit = computeSplit(18000, 1000, 500);
+  check(
+    "$180 bid → $18.00 commission, $9.00 fee, $162.00 net, $189.00 total",
+    bidSplit.proCommissionCents === 1800 &&
+      bidSplit.customerFeeCents === 900 &&
+      bidSplit.netPayoutCents === 16200 &&
+      bidSplit.customerTotalCents === 18900,
+    JSON.stringify(bidSplit),
+  );
+}
+
+function phaseBFlowTests() {
+  console.log("Phase B flows (seed store):");
+  const store = buildSeed();
+  const job = store.jobPosts.find((j) => j.id === "job-dev-hire")!;
+  check("demo JOB post seeded as type JOB, OPEN", job.type === "JOB" && job.status === "OPEN");
+  check(
+    "all pre-existing seed jobs are GIG",
+    store.jobPosts.filter((j) => j.id !== "job-dev-hire").every((j) => j.type === "GIG"),
+  );
+  const talentDev = store.users.find((u) => u.id === "u-talent-dev")!;
+  const talentData = store.users.find((u) => u.id === "u-talent-data")!;
+  const customer = store.users.find((u) => u.id === "u-cust-maya")!;
+
+  // Matching: the demo dev profile (software-developer, Gainesville)
+  // matches the demo JOB post.
+  const matched = matchTalentForJob(job);
+  check(
+    "matchTalentForJob finds the demo dev for the JOB post",
+    matched.some((m) => m.profile.userId === "u-talent-dev"),
+    `matched ${matched.length}`,
+  );
+
+  // Duplicate application is rejected (unique per job+talent).
+  const dup = submitApplicationInStore(store, job, talentDev, {
+    coverNote: "Again", proposedAmountCents: null,
+  });
+  check("duplicate application rejected", !dup.ok, dup.ok ? "accepted" : dup.error);
+
+  // A second talent applies with no price ("discuss pay").
+  const second = submitApplicationInStore(store, job, talentData, {
+    coverNote: "Interested — let's discuss pay.", proposedAmountCents: null,
+  });
+  check(
+    "second talent applies with no proposed amount",
+    second.ok && second.application.proposedAmountCents === null,
+  );
+  const appCount = store.applications.filter((a) => a.jobId === job.id).length;
+  check("JOB post now has 2 applications", appCount === 2, `got ${appCount}`);
+
+  // Employer accepts the demo application ($5,000 proposed): a real
+  // ACCEPTED Bid appears with the server-side split, 30/70 milestones
+  // land, the job is ACCEPTED, and the other application is DECLINED.
+  const demoApp = store.applications.find((a) => a.id === "app-demo-dev")!;
+  const accepted = acceptApplicationInStore(store, job, demoApp);
+  check("accept application succeeds", accepted.ok, accepted.ok ? "" : accepted.error);
+  if (accepted.ok) {
+    const bid = accepted.bid;
+    check(
+      "accepted bid at the proposed $5,000 with the 10/5 split",
+      bid.status === "ACCEPTED" && bid.totalAmountCents === 500000 &&
+        bid.proCommissionCents === 50000 && bid.customerFeeCents === 25000 &&
+        bid.netPayoutCents === 450000,
+      `total=${bid.totalAmountCents} commission=${bid.proCommissionCents} fee=${bid.customerFeeCents} net=${bid.netPayoutCents}`,
+    );
+    const ms = store.paymentMilestones.filter((m) => m.jobId === job.id).sort((a, b) => a.seq - b.seq);
+    check(
+      "30/70 milestones created ($1,500 / $3,500)",
+      ms.length === 2 && ms[0].amountCents === 150000 && ms[1].amountCents === 350000,
+      `got ${ms.map((m) => m.amountCents).join("/")}`,
+    );
+    check("job is ACCEPTED", job.status === "ACCEPTED");
+    check(
+      "other application DECLINED, accepted one ACCEPTED",
+      demoApp.status === "ACCEPTED" &&
+        store.applications.find((a) => a.talentId === "u-talent-data")!.status === "DECLINED",
+    );
+    // A second accept on the same (now closed) job is refused.
+    const again = acceptApplicationInStore(store, job, store.applications.find((a) => a.talentId === "u-talent-data")!);
+    check("re-accept on a closed job is refused", !again.ok);
+  }
+
+  // Package "Book now": the $99 drain-cleaning package becomes a GIG job
+  // at exactly $99 with an auto-ACCEPTED bid at $99 and 30/70 milestones.
+  const pkg = store.servicePackages.find((p) => p.id === "pkg-drain-99")!;
+  const booked = bookPackageInStore(store, pkg, customer, {
+    streetAddress: "418 NW 8th Ave", unit: null, zip: "32601",
+    accessNotes: null, preferredDate: "2026-12-05",
+  });
+  check("package booking succeeds", booked.ok, booked.ok ? "" : booked.error);
+  if (booked.ok) {
+    const { job: bookedJob, bid } = booked;
+    check(
+      "booked job is a GIG post at exactly the package price",
+      bookedJob.type === "GIG" && bookedJob.budgetMinCents === 9900 && bookedJob.budgetMaxCents === 9900,
+    );
+    check(
+      "auto-accepted bid at $99 with the 10/5 split",
+      bid.status === "ACCEPTED" && bid.totalAmountCents === 9900 &&
+        bid.proCommissionCents === 990 && bid.customerFeeCents === 495 &&
+        bid.netPayoutCents === 8910 && bid.proId === pkg.ownerId,
+      `total=${bid.totalAmountCents} commission=${bid.proCommissionCents} fee=${bid.customerFeeCents} net=${bid.netPayoutCents}`,
+    );
+    const ms = store.paymentMilestones.filter((m) => m.jobId === bookedJob.id).sort((a, b) => a.seq - b.seq);
+    check(
+      "package milestones are 30/70 ($29.70 / $69.30)",
+      ms.length === 2 && ms[0].amountCents === 2970 && ms[1].amountCents === 6930,
+      `got ${ms.map((m) => m.amountCents).join("/")}`,
+    );
+    check("booked job is ACCEPTED", bookedJob.status === "ACCEPTED");
+    check(
+      "private address stored on the booked job",
+      store.jobPrivateDetails.some((d) => d.jobId === bookedJob.id && d.streetAddress === "418 NW 8th Ave"),
+    );
+  }
+
+  // Booking an inactive package is refused.
+  const inactive = { ...pkg, active: false };
+  const refused = bookPackageInStore(store, inactive, customer, {
+    streetAddress: "1 Main St", unit: null, zip: "32601", accessNotes: null, preferredDate: null,
+  });
+  check("inactive package cannot be booked", !refused.ok);
+}
+
 async function main() {
   diffTests();
   await scenarioTests();
   await freshnessTests();
   await talentFreshnessTests();
+  phaseBDiffTests();
+  phaseBFlowTests();
   if (failures > 0) {
     console.error(`\n${failures} check(s) FAILED`);
     process.exit(1);

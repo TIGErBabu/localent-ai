@@ -15,6 +15,8 @@ export default async function Header() {
           <span className="text-lg">Localent<span className="text-action-dark">.ai</span></span>
         </Link>
         <nav className="hidden items-center gap-5 text-sm font-medium text-slate-600 md:flex">
+          <Link href="/jobs" className="hover:text-trust">Find jobs</Link>
+          <Link href="/packages" className="hover:text-trust">Fixed-price packages</Link>
           <Link href="/directory" className="hover:text-trust">Find a pro</Link>
           <Link href="/talent" className="hover:text-trust">Find talent</Link>
           <Link href="/services/plumbing" className="hover:text-trust">Plumbing</Link>

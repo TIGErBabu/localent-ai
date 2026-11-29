@@ -1,10 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireRole } from "@/lib/session";
-import { db, findJob, acceptedBid, bidsForJob, milestonesForJob, appointmentForJob, privateDetails, proName, milestone1Funded } from "@/lib/store";
+import { db, findJob, acceptedBid, bidsForJob, milestonesForJob, appointmentForJob, privateDetails, proName, milestone1Funded, applicationsForJob, findUser, talentProfileByUserId } from "@/lib/store";
 import { money, fmtDate, fmtDateTime } from "@/lib/utils";
 import { config } from "@/lib/config";
-import { StatusPill, TierBadge } from "@/components/ui";
+import { StatusPill, TierBadge, JobTypeBadge } from "@/components/ui";
 import { CustomerNav } from "@/components/DashNav";
 import Chat from "@/components/Chat";
 import { decideChangeOrderAction, confirmCompletionAction, openDisputeAction } from "@/app/actions";
@@ -17,6 +17,7 @@ export default async function CustomerJobPage({ params, searchParams }: { params
   if (!job || job.customerId !== user.id) notFound();
   const bid = acceptedBid(job.id);
   const bids = bidsForJob(job.id);
+  const apps = applicationsForJob(job.id);
   const milestones = milestonesForJob(job.id);
   const appt = appointmentForJob(job.id);
   const priv = privateDetails(job.id);
@@ -34,14 +35,15 @@ export default async function CustomerJobPage({ params, searchParams }: { params
           <h1 className="text-2xl font-extrabold text-slate-900">{job.title}</h1>
           <p className="mt-1 text-sm text-slate-500">{job.locationLabel} · Posted {fmtDate(job.createdAt)} · Preferred {fmtDate(job.preferredDate)}</p>
         </div>
-        <StatusPill status={job.status} />
+        <span className="flex gap-1.5"><JobTypeBadge type={job.type} /><StatusPill status={job.status} /></span>
       </div>
       {sp.error === "confirm" && <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">We couldn&rsquo;t load this job to confirm completion, so <strong>nothing was released</strong>. Please reload the page and try again.</p>}
       {sp.error === "release" && <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">The release couldn&rsquo;t be completed — any milestone still shown as <strong>HELD</strong> below is still in escrow. This can happen while payments are still clearing. Check the milestone statuses below and try confirming again.</p>}
       <p className="card mt-4 p-5 text-slate-700">{job.description}</p>
 
       <div className="mt-4 flex flex-wrap gap-2">
-        {job.status === "OPEN" && <Link href={`/dashboard/customer/jobs/${job.id}/bids`} className="btn-action">Compare {bids.filter((b) => b.status === "PENDING").length} bid(s)</Link>}
+        {job.status === "OPEN" && bids.length > 0 && <Link href={`/dashboard/customer/jobs/${job.id}/bids`} className="btn-action">Compare {bids.filter((b) => b.status === "PENDING").length} bid(s)</Link>}
+        {job.status === "OPEN" && apps.length > 0 && <Link href={`/jobs/${job.id}#applications`} className="btn-action">Review {apps.filter((a) => a.status === "PENDING").length} application(s)</Link>}
         {milestones.some((m) => m.status === "UNFUNDED") && job.status !== "CANCELLED" && <Link href={`/dashboard/customer/jobs/${job.id}/pay`} className="btn-action">Fund escrow milestone</Link>}
         <Link href={`/dashboard/customer/jobs/${job.id}/schedule`} className="btn-ghost">Scheduling</Link>
         {job.status === "COMPLETED" && <Link href={`/dashboard/customer/jobs/${job.id}/review`} className="btn-trust">Leave a verified review</Link>}
@@ -83,6 +85,29 @@ export default async function CustomerJobPage({ params, searchParams }: { params
         </section>
 
         <div className="space-y-4">
+          {apps.length > 0 && (
+            <section className="card p-5">
+              <h3 className="font-bold text-slate-900">Applications ({apps.length})</h3>
+              <ul className="mt-3 space-y-2">
+                {apps.map((a) => {
+                  const talent = findUser(a.talentId);
+                  const profile = talentProfileByUserId(a.talentId);
+                  return (
+                    <li key={a.id} className="rounded-xl bg-slate-50 px-4 py-3 text-sm">
+                      <p className="font-semibold text-slate-800">{talent?.name ?? "Talent"} · <span className="text-slate-500">{a.status}</span></p>
+                      <p className="mt-0.5 line-clamp-2 text-slate-600">“{a.coverNote}”</p>
+                      <p className="mt-1 text-slate-500">
+                        {a.proposedAmountCents !== null ? `${money(a.proposedAmountCents)} proposed · ` : "Pay to discuss · "}
+                        {profile?.resumeFileName ? `Resume: ${profile.resumeFileName}` : "No resume on file"}
+                      </p>
+                    </li>
+                  );
+                })}
+              </ul>
+              {job.status === "OPEN" && <Link href={`/jobs/${job.id}#applications`} className="btn-ghost mt-3 text-sm">Shortlist or accept →</Link>}
+            </section>
+          )}
+
           <section className="card p-5">
             <h3 className="font-bold text-slate-900">Appointment</h3>
             {appt ? (

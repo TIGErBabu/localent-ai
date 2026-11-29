@@ -1,9 +1,14 @@
 import Link from "next/link";
-import { db, proRating } from "@/lib/store";
+import { adapter, db, proRating } from "@/lib/store";
 import { config } from "@/lib/config";
 import { Stars, TierBadge } from "@/components/ui";
 
 export default async function HomePage() {
+  // Freshness gate (Nov 29 audit): this public page reads db() with no
+  // session call, so it never passed through getSessionUser()'s
+  // ensureReady() — same gap /talent had. For the in-memory adapter this
+  // is a no-op.
+  await adapter.ensureReady();
   const featured = [...db().companyProfiles]
     .map((profile) => ({ profile, rating: proRating(profile.userId) }))
     .sort((a, b) => b.rating.avg - a.rating.avg || b.rating.count - a.rating.count)

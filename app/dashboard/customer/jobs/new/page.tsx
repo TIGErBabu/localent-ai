@@ -9,13 +9,22 @@ export default async function NewJobPage() {
     <div className="mx-auto max-w-2xl">
       <CustomerNav active="new" />
       <h1 className="text-2xl font-extrabold text-slate-900">Post a job</h1>
-      <p className="mt-1 text-sm text-slate-500">Matched pros within your area get alerted instantly. Your exact address stays private until you fund the deposit.</p>
+      <p className="mt-1 text-sm text-slate-500">Matched pros and talent within your area get alerted instantly. Your exact address stays private until you fund the deposit.</p>
       <form action={postJobAction} className="card mt-6 space-y-4 p-6">
         <div><label className="label" htmlFor="title">What needs doing?</label><input id="title" name="title" required className="input" placeholder="e.g. Kitchen sink leak soaking the cabinet" /></div>
+        <div>
+          <label className="label" htmlFor="type">What kind of post is this?</label>
+          <select id="type" name="type" className="input" defaultValue="GIG">
+            <option value="GIG">Gig — one-off home task (verified pros bid)</option>
+            <option value="CONTRACT">Contract — multi-week / retainer (pros bid, talent may apply)</option>
+            <option value="JOB">Job — employment-style post (talent applies with resume)</option>
+          </select>
+          <p className="mt-1 text-xs text-slate-500">Gigs go to verified pros. Jobs go to talent accounts. Contracts go to both. Every type runs on the same milestone escrow.</p>
+        </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <div><label className="label" htmlFor="category">Category</label>
             <select id="category" name="category" className="input">
-              {config.categories.filter((c) => c.launch).map((c) => <option key={c.slug} value={c.slug}>{c.label}</option>)}
+              {config.categories.map((c) => <option key={c.slug} value={c.slug}>{c.label}{c.launch ? "" : c.group === "tech" ? " (talent role)" : " (coming soon)"}</option>)}
             </select></div>
           <div><label className="label" htmlFor="preferredDate">Preferred date</label><input id="preferredDate" name="preferredDate" type="date" className="input" /></div>
         </div>
@@ -34,7 +43,7 @@ export default async function NewJobPage() {
             <div><label className="label" htmlFor="accessNotes">Access notes</label><input id="accessNotes" name="accessNotes" className="input" placeholder="Gate code, pets, parking…" /></div>
           </div>
         </fieldset>
-        <button type="submit" className="btn-action w-full">Post job &amp; alert matched pros</button>
+        <button type="submit" className="btn-action w-full">Post job &amp; alert matched pros &amp; talent</button>
       </form>
     </div>
   );

@@ -63,7 +63,7 @@
 //    lib/prisma-mapping.ts), all inside one $transaction. A warm instance
 //    holding a stale snapshot therefore cannot revert rows it never
 //    touched or delete rows created after it hydrated — the failure mode
-//    of the previous full-rewrite flush, which deleteMany'd all 22 tables
+//    of the previous full-rewrite flush, which deleteMany'd all 24 tables
 //    and re-created the instance's whole cache, so a login-triggered flush
 //    from a pre-acceptance instance resurrected OPEN/PENDING job/bid state
 //    and wiped the schedule and check-in evidence in production. The one
@@ -251,7 +251,7 @@ export class PrismaDataAdapter implements DataAdapter {
     let client: PrismaClientLike | null = null;
     try {
       client = await this.clientFactory();
-      // Limited concurrency: firing all 22 findMany calls at once can
+      // Limited concurrency: firing all 24 findMany calls at once can
       // exhaust the Supabase pooler's small connection limit and time out
       // fetching a connection (observed in production logs), so hydrate in
       // batches of 4.

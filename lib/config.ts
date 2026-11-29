@@ -134,3 +134,20 @@ export function talentCategoryOptions(profiles: { categories: string[] }[]): { s
   }
   return out;
 }
+
+// ─── Fixed-price packages (Phase B) ─────────────────────────────────────────
+// Packages are for SIMPLE, PREDICTABLE jobs only — a customer books at a
+// fixed price sight unseen, so the work must be scopeable from a title.
+// Licensed or risky work (electrical, panels, gas, HVAC, roofing) is
+// excluded: those stay as quoted GIG posts with a pro bid. Keep this list
+// small and obvious; widening it is a deliberate product call, not a
+// drive-by edit. Enforced server-side in lib/phase-b.ts (and in the
+// package actions), not just in the form.
+export const SERVICE_PACKAGE_CATEGORIES: { slug: string; examples: string }[] = [
+  { slug: "plumbing", examples: "Drain cleaning, faucet swap, toilet flapper" },
+  { slug: "cleaning", examples: "Move-out clean, deep clean (per room)" },
+  { slug: "handyman", examples: "TV mounting, picture hanging, furniture assembly" },
+];
+export function isPackageCategory(slug: string): boolean {
+  return SERVICE_PACKAGE_CATEGORIES.some((c) => c.slug === slug);
+}

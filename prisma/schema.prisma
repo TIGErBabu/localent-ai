@@ -46,6 +46,21 @@ enum JobStatus {
   CANCELLED
 }
 
+// Phase B: what kind of post this is (see lib/types.ts JobType).
+enum JobType {
+  GIG
+  CONTRACT
+  JOB
+}
+
+// Phase B: talent application lifecycle (separate from Bid — see lib/types.ts).
+enum ApplicationStatus {
+  PENDING
+  SHORTLISTED
+  ACCEPTED
+  DECLINED
+}
+
 enum BidStatus {
   PENDING
   ACCEPTED
@@ -120,6 +135,8 @@ model User {
   talentProfile    TalentProfile?
   jobsAsCustomer   JobPost[]        @relation("CustomerJobs")
   bidsAsPro        Bid[]            @relation("ProBids")
+  applicationsAsTalent Application[] @relation("TalentApplications")
+  servicePackages  ServicePackage[] @relation("PackageOwner")
   sentMessages     ChatMessage[]    @relation("MessageSender")
   reviewsGiven     Review[]         @relation("ReviewCustomer")
   reviewsReceived  Review[]         @relation("ReviewPro")
@@ -253,6 +270,7 @@ model JobPost {
   locationLng      Decimal   @map("location_lng") @db.Decimal(10, 7)
   locationLabel    String    @map("location_label")
   status           JobStatus @default(OPEN)
+  type             JobType   @default(GIG)
   preferredDate    DateTime? @map("preferred_date") @db.Date
   matchedProLimit  Int       @default(5) @map("matched_pro_limit")
   completionCodeHash String? @map("completion_code_hash")
@@ -261,6 +279,7 @@ model JobPost {
 
   privateDetails JobPrivateDetails?
   bids           Bid[]
+  applications   Application[]
   messages       ChatMessage[]
   reviews        Review[]
   appointment    Appointment?
@@ -337,6 +356,45 @@ model Bid {
   @@map("bids")
   // NOTE: production migration also adds a partial unique index:
   // CREATE UNIQUE INDEX one_accepted_bid_per_job ON bids(job_id) WHERE status='ACCEPTED';
+}
+
+// Phase B — talent application to a JOB/CONTRACT post. Separate from Bid
+// by design: an application may carry no price yet, and accepting one
+// creates a real ACCEPTED Bid (lib/phase-b.ts), so the escrow/milestone
+// money path is never bent around application-shaped data. The resume is
+// read from the talent's TalentProfile at view time, not copied here.
+model Application {
+  id                  String            @id @default(uuid()) @db.Uuid
+  jobId               String            @map("job_id") @db.Uuid
+  job                 JobPost           @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  talentId            String            @map("talent_id") @db.Uuid
+  talent              User              @relation("TalentApplications", fields: [talentId], references: [id])
+  coverNote           String            @map("cover_note")
+  proposedAmountCents Int?              @map("proposed_amount_cents")
+  status              ApplicationStatus @default(PENDING)
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([jobId, talentId])
+  @@index([jobId, status])
+  @@map("applications")
+}
+
+// Phase B — fixed-price package template (pro-only). "Book now" creates a
+// GIG JobPost at fixedPriceCents plus an auto-ACCEPTED Bid from the owner
+// (lib/phase-b.ts); the normal 30/70 escrow flow runs unchanged.
+model ServicePackage {
+  id             String   @id @default(uuid()) @db.Uuid
+  ownerId        String   @map("owner_id") @db.Uuid
+  owner          User     @relation("PackageOwner", fields: [ownerId], references: [id])
+  category       String
+  title          String
+  description    String
+  fixedPriceCents Int     @map("fixed_price_cents")
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([category, active])
+  @@map("service_packages")
 }
 
 model ChatMessage {

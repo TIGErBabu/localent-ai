@@ -1,4 +1,4 @@
-import type { CompanyProfile, JobPost, StoreData, User } from "./types";
+import type { CompanyProfile, JobPost, StoreData, TalentProfile, User } from "./types";
 import { buildSeed } from "./seed";
 import { config } from "./config";
 import { haversineMiles, inBoundingBox, uid } from "./utils";
@@ -58,6 +58,13 @@ export const talentProfileById = (id: string) => db().talentProfiles.find((p) =>
 export const directoryListingBySlug = (slug: string) => db().directoryListings.find((l) => l.slug === slug);
 export const directoryListingById = (id: string) => db().directoryListings.find((l) => l.id === id);
 export const findJob = (id: string) => db().jobPosts.find((j) => j.id === id);
+export const findApplication = (id: string) => db().applications.find((a) => a.id === id);
+export const applicationsForJob = (jobId: string) => db().applications.filter((a) => a.jobId === jobId).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+export const applicationForJobTalent = (jobId: string, talentId: string) => db().applications.find((a) => a.jobId === jobId && a.talentId === talentId);
+export const applicationsForTalent = (talentId: string) => db().applications.filter((a) => a.talentId === talentId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+export const findPackage = (id: string) => db().servicePackages.find((p) => p.id === id);
+export const activePackages = () => db().servicePackages.filter((p) => p.active).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+export const packagesForOwner = (ownerId: string) => db().servicePackages.filter((p) => p.ownerId === ownerId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 export const privateDetails = (jobId: string) => db().jobPrivateDetails.find((d) => d.jobId === jobId);
 export const bidsForJob = (jobId: string) => db().bids.filter((b) => b.jobId === jobId);
 export const acceptedBid = (jobId: string) => db().bids.find((b) => b.jobId === jobId && b.status === "ACCEPTED");
@@ -91,6 +98,21 @@ export function matchProsForJob(job: JobPost): MatchedPro[] {
     .map((p) => ({ profile: p, distanceMiles: haversineMiles(job.locationLat, job.locationLng, p.locationLat, p.locationLng) }))
     .filter((m) => m.distanceMiles <= m.profile.serviceRadiusMiles)
     .sort((a, b) => a.distanceMiles - b.distanceMiles || proRating(b.profile.userId).avg - proRating(a.profile.userId).avg)
+    .slice(0, job.matchedProLimit ?? config.matchedProLimit);
+}
+
+// Phase B — same matching shape as matchProsForJob, for talent profiles on
+// JOB/CONTRACT posts: category tag + bounding-box radius pre-filter +
+// haversine rank, limited to matchedProLimit. Talent has no reviews yet,
+// so ties break on experience.
+export interface MatchedTalent { profile: TalentProfile; distanceMiles: number }
+export function matchTalentForJob(job: JobPost): MatchedTalent[] {
+  return db().talentProfiles
+    .filter((p) => p.categories.includes(job.category))
+    .filter((p) => inBoundingBox(p.locationLat, p.locationLng, job.locationLat, job.locationLng, p.serviceRadiusMiles))
+    .map((p) => ({ profile: p, distanceMiles: haversineMiles(job.locationLat, job.locationLng, p.locationLat, p.locationLng) }))
+    .filter((m) => m.distanceMiles <= m.profile.serviceRadiusMiles)
+    .sort((a, b) => a.distanceMiles - b.distanceMiles || b.profile.yearsExperience - a.profile.yearsExperience)
     .slice(0, job.matchedProLimit ?? config.matchedProLimit);
 }
 

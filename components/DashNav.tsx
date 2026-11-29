@@ -13,6 +13,7 @@ export function ProNav({ active }: { active: string }) {
   const items = [
     ["Overview", "/dashboard/pro", "overview"],
     ["Leads", "/dashboard/pro/leads", "leads"],
+    ["Packages", "/dashboard/pro/packages", "packages"],
     ["Profile", "/dashboard/pro/profile", "profile"],
     ["Availability", "/dashboard/pro/availability", "availability"],
     ["Wallet", "/dashboard/pro/wallet", "wallet"],
@@ -24,6 +25,7 @@ export function TalentNav({ active }: { active: string }) {
   const items = [
     ["Overview", "/dashboard/talent", "overview"],
     ["Profile & resume", "/dashboard/talent/profile", "profile"],
+    ["Browse jobs", "/jobs", "jobs"],
     ["Find talent", "/talent", "browse"],
   ] as const;
   return <DashNavShell items={items} active={active} />;

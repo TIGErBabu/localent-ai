@@ -7,7 +7,8 @@ import { getSessionUser } from "@/lib/session";
 import { issueSession, revokeAllSessions, revokeSession } from "@/lib/auth";
 import { REFRESH_COOKIE } from "@/lib/cookies";
 import { hashPassword, sha256Hex, verifyPassword } from "@/lib/password";
-import { adapter, db, findJob, findUserByEmail, acceptedBid, milestonesForJob, notify, audit, matchProsForJob, profileByUserId, talentProfileByUserId, directoryListingById, milestone1Funded } from "@/lib/store";
+import { adapter, db, findJob, findUserByEmail, acceptedBid, milestonesForJob, notify, audit, matchProsForJob, matchTalentForJob, profileByUserId, talentProfileByUserId, directoryListingById, milestone1Funded, findApplication, findPackage, applicationsForJob } from "@/lib/store";
+import { acceptApplicationInStore, acceptBidInStore, bookPackageInStore, canBidOnJob, createPackageInStore, parseJobType, setApplicationStatusInStore, submitApplicationInStore, validatePackageInput, JOB_TYPE_LABELS } from "@/lib/phase-b";
 import { canChat, isJobCustomer, isJobPro } from "@/lib/policy";
 import { computeSplit, maskContacts, money, nowIso, roundCoord, slugify, uid, GAINESVILLE_CENTER } from "@/lib/utils";
 import { deleteResumeFile, uploadResume, validateResumeFile } from "@/lib/storage";
@@ -98,7 +99,8 @@ export async function registerProAction(fd: FormData) {
 // ─── Talent accounts (Phase A) ───────────────────────────────────────────────
 // Individual talent (not a business): profile + resume. Job-agnostic — the
 // same shape serves a software developer, a data analyst, a mechanical
-// engineer or a handyman. No job posting/applying here (Phase B).
+// engineer or a handyman. Applying to JOB/CONTRACT posts is Phase B
+// (submitApplicationAction below).
 export async function registerTalentAction(fd: FormData) {
   await adapter.ensureReady(); // duplicate-email check reads the store
   const email = s(fd, "email");
@@ -221,21 +223,30 @@ export async function postJobAction(fd: FormData) {
   const user = await me();
   if (user.role !== "CUSTOMER") redirect("/login");
   const jobId = uid("job");
+  const type = parseJobType(s(fd, "type"));
   const job = {
     id: jobId, customerId: user.id, title: s(fd, "title"), category: s(fd, "category"),
     description: s(fd, "description"), budgetMinCents: Math.round(n(fd, "budgetMin") * 100),
     budgetMaxCents: Math.round(n(fd, "budgetMax") * 100),
     locationLat: roundCoord(29.6516 + (Math.random() - 0.5) * 0.04), locationLng: roundCoord(-82.3248 + (Math.random() - 0.5) * 0.04),
-    locationLabel: `${config.metro} (approx.)`, status: "OPEN" as const, preferredDate: s(fd, "preferredDate") || null,
+    locationLabel: `${config.metro} (approx.)`, status: "OPEN" as const, type, preferredDate: s(fd, "preferredDate") || null,
     matchedProLimit: config.matchedProLimit, completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: nowIso(),
   };
   db().jobPosts.push(job);
   db().jobPrivateDetails.push({ jobId, streetAddress: s(fd, "streetAddress"), unit: s(fd, "unit") || null, zip: s(fd, "zip"), accessNotes: s(fd, "accessNotes") || null });
-  // Blueprint 4.1 steps 2–3: match and alert nearby pros (SMS adapter is env-gated).
-  for (const m of matchProsForJob(job)) {
-    notify(m.profile.userId, "NEW_LEAD", `New ${job.category} lead near ${job.locationLabel}: ${job.title}`, jobId);
-    const pro = db().users.find((u) => u.id === m.profile.userId);
-    if (pro?.phoneNumber) await sendSms(pro.phoneNumber, `Localent: new ${job.category} lead — ${job.title}`);
+  // Blueprint 4.1 steps 2–3: match and alert nearby workers (SMS adapter is env-gated).
+  // GIG/CONTRACT posts go to verified pros; JOB/CONTRACT posts go to talent.
+  if (type !== "JOB") {
+    for (const m of matchProsForJob(job)) {
+      notify(m.profile.userId, "NEW_LEAD", `New ${job.category} lead near ${job.locationLabel}: ${job.title}`, jobId);
+      const pro = db().users.find((u) => u.id === m.profile.userId);
+      if (pro?.phoneNumber) await sendSms(pro.phoneNumber, `Localent: new ${job.category} lead — ${job.title}`);
+    }
+  }
+  if (type !== "GIG") {
+    for (const m of matchTalentForJob(job)) {
+      notify(m.profile.userId, "NEW_LEAD", `New ${JOB_TYPE_LABELS[type]} near ${job.locationLabel}: ${job.title}`, jobId);
+    }
   }
   await persist();
   redirect(`/dashboard/customer/jobs/${jobId}`);
@@ -245,7 +256,7 @@ export async function postJobAction(fd: FormData) {
 export async function submitBidAction(fd: FormData) {
   const user = await me();
   const job = findJob(s(fd, "jobId"));
-  if (!job || user.role !== "PRO" || job.status !== "OPEN") redirect("/dashboard/pro/leads");
+  if (!job || user.role !== "PRO" || !canBidOnJob(job)) redirect("/dashboard/pro/leads");
   const total = Math.round(n(fd, "totalDollars") * 100);
   if (total <= 0) redirect(`/dashboard/pro/leads?job=${job.id}&error=amount`);
   // Split is computed server-side from config rates — client numbers are ignored.
@@ -266,18 +277,117 @@ export async function acceptBidAction(fd: FormData) {
   const job = findJob(s(fd, "jobId"));
   const bid = db().bids.find((b) => b.id === s(fd, "bidId"));
   if (!job || !bid || !isJobCustomer(user, job) || bid.status !== "PENDING" || job.status !== "OPEN") redirect("/dashboard/customer");
-  // Single-accepted-bid invariant (partial unique index in production schema).
-  for (const b of db().bids.filter((x) => x.jobId === job.id)) b.status = b.id === bid.id ? "ACCEPTED" : "REJECTED";
-  job.status = "ACCEPTED";
-  // Milestones: 30% deposit/materials + balance (blueprint v2 §0.2).
-  const m1 = Math.round((bid.totalAmountCents * config.milestoneDepositPct) / 100);
-  db().paymentMilestones.push(
-    { id: uid("ms"), jobId: job.id, bidId: bid.id, seq: 1, label: "Deposit & materials", amountCents: m1, status: "UNFUNDED", paymentIntentId: null, transferId: null, createdAt: nowIso() },
-    { id: uid("ms"), jobId: job.id, bidId: bid.id, seq: 2, label: "Balance on completion", amountCents: bid.totalAmountCents - m1, status: "UNFUNDED", paymentIntentId: null, transferId: null, createdAt: nowIso() },
-  );
+  // Single-accepted-bid invariant (partial unique index in production schema)
+  // + 30/70 milestones, shared with the application-accept path (lib/phase-b.ts).
+  acceptBidInStore(db(), job, bid);
   notify(bid.proId, "SYSTEM", `Your bid was accepted for “${job.title}”. Waiting on the customer to fund the deposit.`, job.id);
   await persist();
   redirect(`/dashboard/customer/jobs/${job.id}/pay`);
+}
+
+// ─── Applications (Phase B) ──────────────────────────────────────────────────
+// Talent applies to JOB/CONTRACT posts; the employer shortlists and accepts.
+// Accepting creates a real ACCEPTED Bid for the talent (lib/phase-b.ts) and
+// the existing milestone/escrow flow runs unchanged from there. The resume
+// is read from the talent's profile at view time — never copied into the
+// application — so it stays current if the talent re-uploads.
+export async function submitApplicationAction(fd: FormData) {
+  const user = await me();
+  const job = findJob(s(fd, "jobId"));
+  if (!job || user.role !== "TALENT") redirect("/jobs");
+  const amountRaw = s(fd, "proposedDollars");
+  const res = submitApplicationInStore(db(), job, user, {
+    coverNote: s(fd, "coverNote"),
+    proposedAmountCents: amountRaw ? Math.round(Number(amountRaw) * 100) : null,
+  });
+  if (!res.ok) redirect(`/jobs/${job.id}?apply=${res.error === "you have already applied to this post" ? "already" : "error"}`);
+  notify(job.customerId, "NEW_BID", `${user.name} applied to “${job.title}”.`, job.id);
+  await persist();
+  redirect(`/jobs/${job.id}?applied=1`);
+}
+export async function shortlistApplicationAction(fd: FormData) {
+  const user = await me();
+  const app = findApplication(s(fd, "applicationId"));
+  const job = app ? findJob(app.jobId) : undefined;
+  if (!app || !job || !isJobCustomer(user, job)) redirect("/dashboard/customer");
+  const res = setApplicationStatusInStore(db(), app, "SHORTLISTED");
+  if (!res.ok) redirect(`/dashboard/customer/jobs/${job.id}?apps=error`);
+  notify(app.talentId, "SYSTEM", `Good news — your application for “${job.title}” was shortlisted.`, job.id);
+  await persist();
+  redirect(`/dashboard/customer/jobs/${job.id}`);
+}
+export async function declineApplicationAction(fd: FormData) {
+  const user = await me();
+  const app = findApplication(s(fd, "applicationId"));
+  const job = app ? findJob(app.jobId) : undefined;
+  if (!app || !job || !isJobCustomer(user, job)) redirect("/dashboard/customer");
+  const res = setApplicationStatusInStore(db(), app, "DECLINED");
+  if (!res.ok) redirect(`/dashboard/customer/jobs/${job.id}?apps=error`);
+  notify(app.talentId, "SYSTEM", `Your application for “${job.title}” was not selected this time.`, job.id);
+  await persist();
+  redirect(`/dashboard/customer/jobs/${job.id}`);
+}
+export async function acceptApplicationAction(fd: FormData) {
+  const user = await me();
+  const app = findApplication(s(fd, "applicationId"));
+  const job = app ? findJob(app.jobId) : undefined;
+  if (!app || !job || !isJobCustomer(user, job)) redirect("/dashboard/customer");
+  const res = acceptApplicationInStore(db(), job, app);
+  if (!res.ok) redirect(`/dashboard/customer/jobs/${job.id}?apps=error`);
+  notify(app.talentId, "SYSTEM", `Your application was accepted for “${job.title}”. Waiting on the employer to fund the deposit.`, job.id);
+  await persist();
+  redirect(`/dashboard/customer/jobs/${job.id}/pay`);
+}
+
+// ─── Service packages (Phase B) ──────────────────────────────────────────────
+// Pro-only in Phase B, simple predictable jobs only (allowlist in
+// lib/config.ts). "Book now" creates a GIG job + auto-ACCEPTED bid at the
+// fixed price (lib/phase-b.ts); the normal escrow flow runs unchanged.
+export async function createPackageAction(fd: FormData) {
+  const user = await me();
+  if (user.role !== "PRO") redirect("/dashboard/pro");
+  const res = createPackageInStore(db(), user, {
+    category: s(fd, "category"), title: s(fd, "title"), description: s(fd, "description"),
+    fixedPriceCents: Math.round(n(fd, "fixedPriceDollars") * 100),
+  });
+  if (!res.ok) redirect("/dashboard/pro/packages?error=invalid");
+  await persist();
+  redirect("/dashboard/pro/packages?created=1");
+}
+export async function updatePackageAction(fd: FormData) {
+  const user = await me();
+  const pkg = findPackage(s(fd, "packageId"));
+  if (!pkg || pkg.ownerId !== user.id || user.role !== "PRO") redirect("/dashboard/pro/packages");
+  if (s(fd, "action") === "deactivate") {
+    pkg.active = false;
+  } else if (s(fd, "action") === "activate") {
+    if (!validatePackageInput({ category: pkg.category, title: pkg.title, description: pkg.description, fixedPriceCents: pkg.fixedPriceCents })) pkg.active = true;
+  } else {
+    const invalid = validatePackageInput({
+      category: s(fd, "category") || pkg.category, title: s(fd, "title"), description: s(fd, "description"),
+      fixedPriceCents: Math.round(n(fd, "fixedPriceDollars") * 100),
+    });
+    if (invalid) redirect("/dashboard/pro/packages?error=invalid");
+    pkg.category = s(fd, "category") || pkg.category;
+    pkg.title = s(fd, "title").trim();
+    pkg.description = s(fd, "description").trim();
+    pkg.fixedPriceCents = Math.round(n(fd, "fixedPriceDollars") * 100);
+  }
+  await persist();
+  redirect("/dashboard/pro/packages?saved=1");
+}
+export async function bookPackageAction(fd: FormData) {
+  const user = await me();
+  const pkg = findPackage(s(fd, "packageId"));
+  if (!pkg || user.role !== "CUSTOMER") redirect("/packages");
+  const res = bookPackageInStore(db(), pkg, user, {
+    streetAddress: s(fd, "streetAddress"), unit: s(fd, "unit") || null, zip: s(fd, "zip"),
+    accessNotes: s(fd, "accessNotes") || null, preferredDate: s(fd, "preferredDate") || null,
+  });
+  if (!res.ok) redirect(`/packages/${pkg.id}?book=error`);
+  notify(pkg.ownerId, "SYSTEM", `Your package “${pkg.title}” was booked for “${res.job.title}”. Waiting on the customer to fund the deposit.`, res.job.id);
+  await persist();
+  redirect(`/dashboard/customer/jobs/${res.job.id}/pay`);
 }
 
 // ─── Escrow (simulated Stripe test checkout in demo mode) ────────────────────
@@ -389,7 +499,7 @@ export async function scheduleAction(fd: FormData) {
   const bid = acceptedBid(job.id);
   const existing = db().appointments.find((a) => a.jobId === job.id);
   const isReschedule = !!existing && s(fd, "mode") === "reschedule";
-  if (!isJobCustomer(user, job) && !(user.role === "PRO" && bid?.proId === user.id)) redirect("/login");
+  if (!isJobCustomer(user, job) && !isJobPro(user, job)) redirect("/login");
   if (existing) {
     existing.scheduledDate = s(fd, "date"); existing.windowStart = s(fd, "windowStart"); existing.windowEnd = s(fd, "windowEnd");
     existing.status = isReschedule ? "RESCHEDULED" : "CONFIRMED";
@@ -400,7 +510,7 @@ export async function scheduleAction(fd: FormData) {
   const other = user.id === job.customerId ? bid?.proId : job.customerId;
   if (other) notify(other, "APPOINTMENT", `Appointment ${isReschedule ? "rescheduled" : "set"} for “${job.title}”: ${s(fd, "date")}, ${s(fd, "windowStart")}–${s(fd, "windowEnd")}.`, job.id);
   await persist();
-  redirect(user.role === "PRO" ? `/dashboard/pro/jobs/${job.id}` : `/dashboard/customer/jobs/${job.id}/schedule`);
+  redirect(user.role === "PRO" ? `/dashboard/pro/jobs/${job.id}` : user.role === "TALENT" ? `/jobs/${job.id}` : `/dashboard/customer/jobs/${job.id}/schedule`);
 }
 
 // ─── Chat (API-first; masking before funding — blueprint 4.3) ────────────────
@@ -431,7 +541,7 @@ export async function checkInAction(fd: FormData) {
   if (job.status === "SCHEDULED" || job.status === "ACCEPTED") job.status = "IN_PROGRESS";
   notify(job.customerId, "SYSTEM", `Your pro checked in on site for “${job.title}”.`, job.id);
   await persist();
-  redirect(`/dashboard/pro/jobs/${job.id}`);
+  redirect(user.role === "TALENT" ? `/jobs/${job.id}` : `/dashboard/pro/jobs/${job.id}`);
 }
 export async function addEvidenceAction(fd: FormData) {
   const user = await me();
@@ -440,7 +550,7 @@ export async function addEvidenceAction(fd: FormData) {
   const kind = s(fd, "kind") === "AFTER_PHOTO" ? "AFTER_PHOTO" : "BEFORE_PHOTO";
   db().jobEvidence.push({ id: uid("ev"), jobId: job.id, uploadedBy: user.id, kind, storageKey: `${storageScheme()}://evidence/${job.id}/${kind.toLowerCase()}-${Date.now()}`, createdAt: nowIso() });
   await persist();
-  redirect(`/dashboard/pro/jobs/${job.id}`);
+  redirect(user.role === "TALENT" ? `/jobs/${job.id}` : `/dashboard/pro/jobs/${job.id}`);
 }
 export async function proposeChangeOrderAction(fd: FormData) {
   const user = await me();
@@ -449,7 +559,7 @@ export async function proposeChangeOrderAction(fd: FormData) {
   db().changeOrders.push({ id: uid("co"), jobId: job.id, proId: user.id, description: s(fd, "description"), deltaAmountCents: Math.round(n(fd, "deltaDollars") * 100), status: "PROPOSED", approvedAt: null, createdAt: nowIso() });
   notify(job.customerId, "SYSTEM", `Change order proposed on “${job.title}”: ${money(Math.round(n(fd, "deltaDollars") * 100))}. Your approval is needed before extra work starts.`, job.id);
   await persist();
-  redirect(`/dashboard/pro/jobs/${job.id}`);
+  redirect(user.role === "TALENT" ? `/jobs/${job.id}` : `/dashboard/pro/jobs/${job.id}`);
 }
 export async function decideChangeOrderAction(fd: FormData) {
   const user = await me();
@@ -479,14 +589,14 @@ export async function requestCompletionAction(fd: FormData) {
   const codeOk =
     (!!job.completionCodeHash && sha256Hex(providedCode) === job.completionCodeHash) ||
     (config.demoMode && !!job.completionCode && providedCode === job.completionCode);
-  if (!codeOk) redirect(`/dashboard/pro/jobs/${job.id}?error=code`);
+  if (!codeOk) redirect(user.role === "TALENT" ? `/jobs/${job.id}?error=code` : `/dashboard/pro/jobs/${job.id}?error=code`);
   const ev = db().jobEvidence.filter((e) => e.jobId === job.id);
   if (!ev.some((e) => e.kind === "BEFORE_PHOTO") || !ev.some((e) => e.kind === "AFTER_PHOTO"))
-    redirect(`/dashboard/pro/jobs/${job.id}?error=evidence`);
+    redirect(user.role === "TALENT" ? `/jobs/${job.id}?error=evidence` : `/dashboard/pro/jobs/${job.id}?error=evidence`);
   job.completionRequestedAt = nowIso();
   notify(job.customerId, "SYSTEM", `Your pro reports “${job.title}” complete and entered your confirmation code. Confirm to release the balance — it auto-releases after ${config.autoReleaseHours}h if you do nothing and raise no dispute.`, job.id);
   await persist();
-  redirect(`/dashboard/pro/jobs/${job.id}?done=requested`);
+  redirect(user.role === "TALENT" ? `/jobs/${job.id}?done=requested` : `/dashboard/pro/jobs/${job.id}?done=requested`);
 }
 export async function confirmCompletionAction(fd: FormData) {
   const user = await me();
@@ -530,7 +640,7 @@ export async function openDisputeAction(fd: FormData) {
   job.status = "DISPUTED";
   db().disputes.push({ id: uid("disp"), jobId: job.id, openedBy: user.id, reason: s(fd, "reason"), status: "OPEN", resolution: null, createdAt: nowIso(), resolvedAt: null });
   await persist();
-  redirect(user.role === "PRO" ? `/dashboard/pro/jobs/${job.id}` : `/dashboard/customer/jobs/${job.id}`);
+  redirect(user.role === "PRO" ? `/dashboard/pro/jobs/${job.id}` : user.role === "TALENT" ? `/jobs/${job.id}` : `/dashboard/customer/jobs/${job.id}`);
 }
 export async function submitReviewAction(fd: FormData) {
   const user = await me();
@@ -541,7 +651,8 @@ export async function submitReviewAction(fd: FormData) {
     redirect(`/dashboard/customer/jobs/${job.id}`);
   db().reviews.push({ id: uid("rev"), jobId: job.id, customerId: user.id, proId: bid.proId, ratingValue: Math.min(5, Math.max(1, n(fd, "rating") || 5)), reviewText: s(fd, "text"), createdAt: nowIso() });
   await persist();
-  redirect(`/pros/${profileByUserId(bid.proId)?.slug ?? ""}`);
+  const slug = profileByUserId(bid.proId)?.slug;
+  redirect(slug ? `/pros/${slug}` : `/dashboard/customer/jobs/${job.id}`);
 }
 export async function reportProfileAction(fd: FormData) {
   const user = await me();

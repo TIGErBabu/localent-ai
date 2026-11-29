@@ -37,6 +37,8 @@
 
 import type {
   AdminAuditLog,
+  Application,
+  ApplicationStatus,
   Appointment,
   AppointmentStatus,
   Bid,
@@ -56,6 +58,7 @@ import type {
   JobPost,
   JobPrivateDetails,
   JobStatus,
+  JobType,
   MilestoneStatus,
   Notification,
   Payment,
@@ -68,6 +71,7 @@ import type {
   ReportStatus,
   Review,
   Role,
+  ServicePackage,
   StoreData,
   TalentProfile,
   User,
@@ -103,6 +107,8 @@ export type DelegateKey =
   | "talentProfile"
   | "directoryListing"
   | "directoryClaim"
+  | "application"
+  | "servicePackage"
   | "jobPost"
   | "jobPrivateDetails"
   | "appointment"
@@ -127,6 +133,8 @@ export interface PrismaClientLike {
   talentProfile: PrismaDelegate;
   directoryListing: PrismaDelegate;
   directoryClaim: PrismaDelegate;
+  application: PrismaDelegate;
+  servicePackage: PrismaDelegate;
   jobPost: PrismaDelegate;
   jobPrivateDetails: PrismaDelegate;
   appointment: PrismaDelegate;
@@ -156,6 +164,8 @@ export const DELEGATE_BY_KEY: Record<StoreKey, DelegateKey> = {
   talentProfiles: "talentProfile",
   directoryListings: "directoryListing",
   directoryClaims: "directoryClaim",
+  applications: "application",
+  servicePackages: "servicePackage",
   jobPosts: "jobPost",
   jobPrivateDetails: "jobPrivateDetails",
   appointments: "appointment",
@@ -186,11 +196,13 @@ export const MODEL_ORDER: StoreKey[] = [
   "talentProfiles",
   "directoryListings",
   "directoryClaims",
+  "servicePackages",
   "jobPosts",
   "jobPrivateDetails",
   "appointments",
   "proAvailability",
   "bids",
+  "applications",
   "paymentMilestones",
   "payments",
   "chatMessages",
@@ -529,6 +541,31 @@ export function rowToDirectoryClaim(r: Row): DirectoryClaim {
   };
 }
 
+export function rowToApplication(r: Row): Application {
+  return {
+    id: str(r, "id"),
+    jobId: str(r, "jobId"),
+    talentId: str(r, "talentId"),
+    coverNote: str(r, "coverNote"),
+    proposedAmountCents: r.proposedAmountCents == null ? null : num(r, "proposedAmountCents"),
+    status: str(r, "status") as ApplicationStatus,
+    createdAt: dateToIso(r.createdAt),
+  };
+}
+
+export function rowToServicePackage(r: Row): ServicePackage {
+  return {
+    id: str(r, "id"),
+    ownerId: str(r, "ownerId"),
+    category: str(r, "category"),
+    title: str(r, "title"),
+    description: str(r, "description"),
+    fixedPriceCents: num(r, "fixedPriceCents"),
+    active: bool(r, "active"),
+    createdAt: dateToIso(r.createdAt),
+  };
+}
+
 export function rowToJobPost(r: Row): JobPost {
   return {
     id: str(r, "id"),
@@ -542,6 +579,8 @@ export function rowToJobPost(r: Row): JobPost {
     locationLng: num(r, "locationLng"),
     locationLabel: str(r, "locationLabel"),
     status: str(r, "status") as JobStatus,
+    // Pre-Phase-B rows carry no type column value — they are GIG posts.
+    type: (str(r, "type") || "GIG") as JobType,
     preferredDate: dateToDateOnlyOrNull(r.preferredDate),
     matchedProLimit: num(r, "matchedProLimit"),
     // Prisma has no plaintext completionCode column — demo-only field.
@@ -768,6 +807,8 @@ export function rowsToStoreData(rows: Record<string, unknown[]>): StoreData {
     talentProfiles: list("talentProfiles").map(rowToTalentProfile),
     directoryListings: list("directoryListings").map(rowToDirectoryListing),
     directoryClaims: list("directoryClaims").map(rowToDirectoryClaim),
+    applications: list("applications").map(rowToApplication),
+    servicePackages: list("servicePackages").map(rowToServicePackage),
     jobPosts: list("jobPosts").map(rowToJobPost),
     jobPrivateDetails: list("jobPrivateDetails").map(rowToJobPrivateDetails),
     appointments: list("appointments").map(rowToAppointment),
@@ -788,7 +829,7 @@ export function rowsToStoreData(rows: Record<string, unknown[]>): StoreData {
   };
 }
 
-/** Empty StoreData skeleton (all 22 collections present, all empty). */
+/** Empty StoreData skeleton (all 24 collections present, all empty). */
 export function emptyStoreData(): StoreData {
   return {
     users: [],
@@ -796,6 +837,8 @@ export function emptyStoreData(): StoreData {
     talentProfiles: [],
     directoryListings: [],
     directoryClaims: [],
+    applications: [],
+    servicePackages: [],
     jobPosts: [],
     jobPrivateDetails: [],
     appointments: [],
@@ -935,6 +978,34 @@ export function directoryClaimToPrisma(
   };
 }
 
+export function applicationToPrisma(e: Application, mapId: IdMapper): Payload {
+  return {
+    id: mapId(e.id),
+    jobId: mapId(e.jobId),
+    talentId: mapId(e.talentId),
+    coverNote: e.coverNote,
+    proposedAmountCents: e.proposedAmountCents,
+    status: e.status,
+    createdAt: isoToDate(e.createdAt),
+  };
+}
+
+export function servicePackageToPrisma(
+  e: ServicePackage,
+  mapId: IdMapper,
+): Payload {
+  return {
+    id: mapId(e.id),
+    ownerId: mapId(e.ownerId),
+    category: e.category,
+    title: e.title,
+    description: e.description,
+    fixedPriceCents: e.fixedPriceCents,
+    active: e.active,
+    createdAt: isoToDate(e.createdAt),
+  };
+}
+
 export function jobPostToPrisma(e: JobPost, mapId: IdMapper): Payload {
   return {
     id: mapId(e.id),
@@ -948,6 +1019,7 @@ export function jobPostToPrisma(e: JobPost, mapId: IdMapper): Payload {
     locationLng: e.locationLng,
     locationLabel: e.locationLabel,
     status: e.status,
+    type: e.type,
     preferredDate: dateOnlyToDateOrNull(e.preferredDate),
     matchedProLimit: e.matchedProLimit,
     // NOTE: `completionCode` is intentionally stripped — Prisma has no such
@@ -1194,6 +1266,8 @@ export interface PrismaPayloads {
   talentProfiles: Payload[];
   directoryListings: Payload[];
   directoryClaims: Payload[];
+  applications: Payload[];
+  servicePackages: Payload[];
   jobPosts: Payload[];
   jobPrivateDetails: Payload[];
   appointments: Payload[];
@@ -1235,6 +1309,10 @@ export function storeToPrismaPayloads(
     ),
     directoryClaims: data.directoryClaims.map((e) =>
       directoryClaimToPrisma(e, mapId),
+    ),
+    applications: data.applications.map((e) => applicationToPrisma(e, mapId)),
+    servicePackages: data.servicePackages.map((e) =>
+      servicePackageToPrisma(e, mapId),
     ),
     jobPosts: data.jobPosts.map((e) => jobPostToPrisma(e, mapId)),
     jobPrivateDetails: data.jobPrivateDetails.map((e) =>

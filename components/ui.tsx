@@ -1,4 +1,4 @@
-import type { JobStatus, VerificationTier } from "@/lib/types";
+import type { JobStatus, JobType, VerificationTier } from "@/lib/types";
 
 export function Stars({ value, count }: { value: number; count?: number }) {
   if (!count) return <span className="text-sm text-slate-500">New on Localent</span>;
@@ -26,6 +26,18 @@ const STATUS_STYLES: Record<JobStatus, string> = {
 };
 export function StatusPill({ status }: { status: JobStatus }) {
   return <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${STATUS_STYLES[status]}`}>{status.replace(/_/g, " ")}</span>;
+}
+// Phase B: what kind of post this is — Gig (one-off, pro bids), Contract
+// (multi-week; pros bid, talent may apply), Job (employment-style; talent
+// applies). The poster is always the CUSTOMER role; a Job post is an
+// employer post.
+const JOB_TYPE_STYLES: Record<JobType, string> = {
+  GIG: "bg-slate-100 text-slate-600",
+  CONTRACT: "bg-indigo-100 text-indigo-800",
+  JOB: "bg-amber-100 text-amber-800",
+};
+export function JobTypeBadge({ type }: { type: JobType }) {
+  return <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${JOB_TYPE_STYLES[type]}`}>{type === "GIG" ? "Gig" : type === "CONTRACT" ? "Contract" : "Job"}</span>;
 }
 export function Empty({ title, body }: { title: string; body: string }) {
   return (

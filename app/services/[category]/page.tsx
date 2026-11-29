@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { db, proRating } from "@/lib/store";
+import { adapter, db, proRating } from "@/lib/store";
 import { categoryBySlug, config } from "@/lib/config";
 import { Empty, Stars, TierBadge } from "@/components/ui";
 
@@ -28,6 +28,11 @@ export default async function ServiceCategoryPage({
   const cat = categoryBySlug(category);
   if (!cat) notFound();
 
+  // Freshness gate (Nov 29 audit): this public page reads db() with no
+  // session call, so it never passed through getSessionUser()'s
+  // ensureReady() — same gap /talent had. For the in-memory adapter this
+  // is a no-op.
+  await adapter.ensureReady();
   const pros = db()
     .companyProfiles.filter((p) => p.skillsArray.includes(cat.slug))
     .map((profile) => ({ profile, rating: proRating(profile.userId) }))
