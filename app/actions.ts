@@ -11,7 +11,7 @@ import { adapter, db, findJob, findUserByEmail, acceptedBid, milestonesForJob, n
 import { canChat, isJobCustomer, isJobPro } from "@/lib/policy";
 import { computeSplit, maskContacts, money, nowIso, roundCoord, slugify, uid, GAINESVILLE_CENTER } from "@/lib/utils";
 import { deleteResumeFile, uploadResume, validateResumeFile } from "@/lib/storage";
-import { config } from "@/lib/config";
+import { config, mergeTalentCategories } from "@/lib/config";
 import { chargeToEscrow, createConnectAccount, createConnectAccountLink, getStripe, refundPaymentIntent, runBackgroundCheck, sendSms, stripeKeyKind, transferToPro } from "@/lib/adapters";
 import type { User } from "@/lib/types";
 
@@ -106,7 +106,7 @@ export async function registerTalentAction(fd: FormData) {
   if (s(fd, "password").length < 8) redirect("/register/talent?error=weak");
   const user: User = { id: uid("u-talent"), email, passwordHash: hashPassword(s(fd, "password")), role: "TALENT", name: s(fd, "name"), phoneNumber: s(fd, "phone") || null, phoneVerified: false, createdAt: nowIso() };
   db().users.push(user);
-  const categories = fd.getAll("categories").map(String).filter((c) => config.categories.some((x) => x.slug === c));
+  const categories = mergeTalentCategories(fd.getAll("categories").map(String), s(fd, "customCategories"));
   const skills = s(fd, "skills").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 20);
   db().talentProfiles.push({
     id: uid("tp"), userId: user.id, headline: s(fd, "headline") || null, bio: s(fd, "bio") || null,
@@ -125,7 +125,7 @@ export async function updateTalentProfileAction(fd: FormData) {
   p.headline = s(fd, "headline") || null;
   p.bio = s(fd, "bio") || null;
   p.skillsArray = s(fd, "skills").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 20);
-  const categories = fd.getAll("categories").map(String).filter((c) => config.categories.some((x) => x.slug === c));
+  const categories = mergeTalentCategories(fd.getAll("categories").map(String), s(fd, "customCategories"));
   if (categories.length) p.categories = categories;
   p.yearsExperience = Math.max(0, n(fd, "years") || 0);
   const radius = n(fd, "radius");

@@ -44,10 +44,26 @@ export const config = {
     { slug: "software-developer", label: "Software Developer", blurb: "Web, mobile and backend development.", icon: "💻", launch: false, group: "tech" },
     { slug: "data-analyst", label: "Data Analyst", blurb: "Dashboards, reporting and data analysis.", icon: "📊", launch: false, group: "tech" },
     { slug: "data-engineer", label: "Data Engineer", blurb: "Pipelines, warehouses and data infrastructure.", icon: "🗄️", launch: false, group: "tech" },
+    { slug: "data-scientist", label: "Data Scientist", blurb: "Models, experiments and insight from data.", icon: "🔬", launch: false, group: "tech" },
+    { slug: "ai-engineer", label: "AI Engineer", blurb: "LLM apps, agents, RAG and applied AI.", icon: "🤖", launch: false, group: "tech" },
+    { slug: "ml-engineer", label: "ML Engineer", blurb: "Training, evaluating and shipping models.", icon: "🧠", launch: false, group: "tech" },
     { slug: "mechanical-engineer", label: "Mechanical Engineer", blurb: "Design, CAD and mechanical systems.", icon: "⚙️", launch: false, group: "tech" },
     { slug: "electrical-engineer", label: "Electrical Engineer", blurb: "Circuits, embedded systems and power design.", icon: "🔌", launch: false, group: "tech" },
     { slug: "civil-engineer", label: "Civil Engineer", blurb: "Structures, site work and infrastructure.", icon: "🏗️", launch: false, group: "tech" },
+    { slug: "production-engineer", label: "Production Engineer", blurb: "Manufacturing lines, throughput and quality.", icon: "🏭", launch: false, group: "tech" },
+    { slug: "manufacturing-engineer", label: "Manufacturing Engineer", blurb: "Processes, tooling and production systems.", icon: "🔩", launch: false, group: "tech" },
+    { slug: "systems-engineer", label: "Systems Engineer", blurb: "Requirements, integration and system design.", icon: "🛰️", launch: false, group: "tech" },
+    { slug: "network-engineer", label: "Network Engineer", blurb: "Networks, routing and connectivity.", icon: "🌐", launch: false, group: "tech" },
+    { slug: "embedded-engineer", label: "Embedded Engineer", blurb: "Firmware, microcontrollers and IoT devices.", icon: "🔌", launch: false, group: "tech" },
+    { slug: "robotics-engineer", label: "Robotics Engineer", blurb: "Robots, automation and control systems.", icon: "🦾", launch: false, group: "tech" },
+    { slug: "cloud-architect", label: "Cloud Architect", blurb: "Cloud infrastructure, architecture and migration.", icon: "☁️", launch: false, group: "tech" },
+    { slug: "cybersecurity-analyst", label: "Cybersecurity Analyst", blurb: "Security monitoring, audits and hardening.", icon: "🛡️", launch: false, group: "tech" },
+    { slug: "project-manager", label: "Project Manager", blurb: "Plans, coordination and delivery.", icon: "📋", launch: false, group: "tech" },
+    { slug: "operations-manager", label: "Operations Manager", blurb: "Day-to-day operations and process improvement.", icon: "⚙️", launch: false, group: "tech" },
+    { slug: "business-analyst", label: "Business Analyst", blurb: "Requirements, analysis and stakeholder work.", icon: "📈", launch: false, group: "tech" },
     { slug: "designer", label: "UX / UI Designer", blurb: "Product, web and mobile interface design.", icon: "🎨", launch: false, group: "tech" },
+    { slug: "product-designer", label: "Product Designer", blurb: "End-to-end product and experience design.", icon: "✏️", launch: false, group: "tech" },
+    { slug: "ui-ux-designer", label: "UI / UX Designer", blurb: "Interfaces, flows and user research.", icon: "🖌️", launch: false, group: "tech" },
     { slug: "product-manager", label: "Product Manager", blurb: "Roadmaps, requirements and delivery.", icon: "🗂️", launch: false, group: "tech" },
     { slug: "qa-engineer", label: "QA Engineer", blurb: "Testing, automation and quality assurance.", icon: "🧪", launch: false, group: "tech" },
     { slug: "devops-engineer", label: "DevOps Engineer", blurb: "CI/CD, cloud and infrastructure.", icon: "☁️", launch: false, group: "tech" },
@@ -60,9 +76,61 @@ export const config = {
   ] as Category[],
 };
 
+import { slugify } from "./utils";
+
 export function categoryLabel(slug: string): string {
-  return config.categories.find((c) => c.slug === slug)?.label ?? slug;
+  const known = config.categories.find((c) => c.slug === slug)?.label;
+  if (known) return known;
+  // Custom (user-added) roles are stored as slugs with no config entry —
+  // prettify them instead of showing the raw slug ("ai-engineer" → "AI Engineer").
+  const ACRONYMS = new Set(["ai", "ml", "ui", "ux", "qa", "ci", "cd", "ev", "hvac", "api", "sql", "aws", "iot", "ar", "vr"]);
+  return slug
+    .split("-")
+    .filter(Boolean)
+    .map((w) => (ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1)))
+    .join(" ");
 }
 export function categoryBySlug(slug: string): Category | undefined {
   return config.categories.find((c) => c.slug === slug);
+}
+
+// ─── Open talent categories (Phase A fix, Nov 29) ───────────────────────────
+// Tech roles are effectively unlimited, so the built-in list can never be
+// complete. Talent may add their own role: it is normalized to a slug and
+// stored in the profile's categories TEXT[] exactly like a built-in —
+// filterable and searchable immediately, no admin pre-approval.
+export function parseCustomCategories(raw: string): string[] {
+  const out: string[] = [];
+  for (const part of raw.split(",")) {
+    const slug = slugify(part.trim());
+    if (slug.length < 2 || slug.length > 40) continue;
+    if (out.includes(slug)) continue;
+    out.push(slug);
+    if (out.length >= 5) break; // at most 5 custom roles per save
+  }
+  return out;
+}
+export function mergeTalentCategories(checked: string[], customRaw: string): string[] {
+  const known = checked.filter((c) => config.categories.some((x) => x.slug === c));
+  const merged = [...known];
+  for (const slug of parseCustomCategories(customRaw)) {
+    if (!merged.includes(slug)) merged.push(slug);
+  }
+  return merged;
+}
+// Filter options for /talent: every built-in category (config order) plus
+// each custom role actually used by a profile, once, sorted by label.
+export function talentCategoryOptions(profiles: { categories: string[] }[]): { slug: string; label: string }[] {
+  const seen = new Set<string>();
+  const out: { slug: string; label: string }[] = [];
+  for (const c of config.categories) {
+    seen.add(c.slug);
+    out.push({ slug: c.slug, label: c.label });
+  }
+  const custom = new Set<string>();
+  for (const p of profiles) for (const s of p.categories) if (!seen.has(s)) custom.add(s);
+  for (const s of [...custom].sort((a, b) => categoryLabel(a).localeCompare(categoryLabel(b)))) {
+    out.push({ slug: s, label: categoryLabel(s) });
+  }
+  return out;
 }

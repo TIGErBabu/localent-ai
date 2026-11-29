@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireRole } from "@/lib/session";
 import { talentProfileByUserId } from "@/lib/store";
-import { config } from "@/lib/config";
+import { categoryLabel, config } from "@/lib/config";
 import { TalentNav } from "@/components/DashNav";
 import { deleteResumeAction, updateTalentProfileAction, uploadResumeAction } from "@/app/actions";
 import ChangePasswordForm from "@/components/ChangePasswordForm";
@@ -69,6 +69,27 @@ export default async function TalentProfilePage({
                 </div>
               </div>
             ))}
+            {(() => {
+              const custom = p.categories.filter((c) => !config.categories.some((x) => x.slug === c));
+              if (!custom.length) return null;
+              return (
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Your custom roles</p>
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    {custom.map((c) => (
+                      <label key={c} className="flex items-center gap-2 rounded-full border border-trust bg-trust-soft px-3 py-1.5 text-sm font-medium text-trust">
+                        <input type="checkbox" name="categories" value={c} defaultChecked className="h-4 w-4 accent-[#1E3A8A]" /> {categoryLabel(c)}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+          <div className="mt-3">
+            <label className="label" htmlFor="custom-categories">Add your own role (comma-separated, up to 5)</label>
+            <input id="custom-categories" name="customCategories" type="text" placeholder="e.g. AI Engineer, Production Engineer" className="input" />
+            <p className="mt-1 text-xs text-slate-400">Custom roles are searchable right away — no approval needed.</p>
           </div>
         </fieldset>
         <div>

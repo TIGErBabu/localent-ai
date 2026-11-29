@@ -82,6 +82,11 @@ export default async function RegisterTalentPage({
             </div>
           </fieldset>
           <div>
+            <label className="label" htmlFor="talent-custom-categories">Don&apos;t see your role? Add your own (comma-separated, up to 5)</label>
+            <input id="talent-custom-categories" name="customCategories" type="text" placeholder="e.g. AI Engineer, Production Engineer" className="input" />
+            <p className="mt-1 text-xs text-slate-400">Custom roles are searchable right away — no approval needed. Roles are effectively unlimited, so add whatever describes you.</p>
+          </div>
+          <div>
             <label className="label" htmlFor="talent-skills">Skills (comma-separated)</label>
             <input id="talent-skills" name="skills" type="text" placeholder="e.g. TypeScript, React, PostgreSQL" className="input" />
           </div>

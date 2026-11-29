@@ -52,6 +52,14 @@ export function maskContacts(text: string): { text: string; flagged: boolean } {
 export function roundCoord(n: number): number { return Math.round(n * 100) / 100; } // ~0.5mi public rounding
 export function slugify(s: string): string { return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, ""); }
 
+// Search text normalization: "AI Engineer", "ai-engineer" and "ai engineer"
+// must all match each other — lowercase, hyphens/underscores become spaces,
+// whitespace collapses. Used for talent search (skills, headline, custom
+// categories) so a free-text query finds a role however it was typed.
+export function normalizeSearchText(s: string): string {
+  return s.toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
 // ─── Regional search (Phase A, scope doc Nov 29) ────────────────────────────
 // Launch stays Gainesville-only, but geography is a filter, not a wall:
 // the default view is Gainesville and the user can widen it. Pro/talent

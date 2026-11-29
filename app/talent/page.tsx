@@ -1,8 +1,8 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { db, findUser } from "@/lib/store";
-import { categoryLabel, config } from "@/lib/config";
-import { matchesScope, parseScope, scopeLabel, SEARCH_SCOPES } from "@/lib/utils";
+import { categoryLabel, config, talentCategoryOptions } from "@/lib/config";
+import { matchesScope, normalizeSearchText, parseScope, scopeLabel, SEARCH_SCOPES } from "@/lib/utils";
 import { Empty } from "@/components/ui";
 
 export const metadata: Metadata = {
@@ -19,23 +19,26 @@ export default async function TalentSearchPage({
   const q = (sp.q ?? "").trim();
   const category = (sp.category ?? "").trim();
   const scope = parseScope(sp.scope);
-  const needle = q.toLowerCase();
+  // Normalize so "AI Engineer", "ai-engineer" and "ai engineer" all match —
+  // free-text skills, headline and custom categories are searched this way.
+  const needle = normalizeSearchText(q);
 
   const results = db().talentProfiles.filter((p) => {
     if (category && !p.categories.includes(category)) return false;
     if (!matchesScope(p.locationLat, p.locationLng, p.locationLabel, scope)) return false;
     if (!needle) return true;
     const user = findUser(p.userId);
-    const haystack = [
-      user?.name ?? "",
-      p.headline ?? "",
-      p.bio ?? "",
-      p.locationLabel,
-      ...p.skillsArray,
-      ...p.categories.map((c) => categoryLabel(c)),
-    ]
-      .join(" ")
-      .toLowerCase();
+    const haystack = normalizeSearchText(
+      [
+        user?.name ?? "",
+        p.headline ?? "",
+        p.bio ?? "",
+        p.locationLabel,
+        ...p.skillsArray,
+        ...p.categories,
+        ...p.categories.map((c) => categoryLabel(c)),
+      ].join(" "),
+    );
     return haystack.includes(needle);
   });
 
@@ -67,7 +70,7 @@ export default async function TalentSearchPage({
           <label className="label" htmlFor="talent-category">Category</label>
           <select id="talent-category" name="category" defaultValue={category} className="input">
             <option value="">All categories</option>
-            {config.categories.map((c) => (
+            {talentCategoryOptions(db().talentProfiles).map((c) => (
               <option key={c.slug} value={c.slug}>{c.label}</option>
             ))}
           </select>
