@@ -59,12 +59,19 @@ export function resumeStorageKey(path: string): string {
 }
 
 /** Parse a storage:// key back into bucket + path. Returns null for demo:// keys. */
-export function parseResumeStorageKey(
+export function parseStorageKey(
   key: string,
 ): { bucket: string; path: string } | null {
   const m = /^storage:\/\/([^/]+)\/(.+)$/.exec(key);
   if (!m) return null;
   return { bucket: m[1], path: m[2] };
+}
+
+/** Resume keys are storage:// keys — same parser, kept for callers. */
+export function parseResumeStorageKey(
+  key: string,
+): { bucket: string; path: string } | null {
+  return parseStorageKey(key);
 }
 
 /** Server-side file validation. Returns an error message, or null when valid. */
@@ -174,4 +181,101 @@ export async function deleteResumeFile(storageKey: string): Promise<void> {
   } catch (e) {
     console.error("[localent] deleteResumeFile failed", e);
   }
+}
+
+// ─── Job evidence photos (before/after) ──────────────────────────────────────
+// Same pattern as resumes: real bytes go to a PRIVATE Supabase Storage
+// bucket (job-images — it already exists), the DB keeps only the storage
+// key, and with no Supabase env configured the upload returns a clearly-
+// labeled demo:// placeholder key and nothing leaves the server. Before
+// this, addEvidenceAction recorded a placeholder row with NO file at all —
+// the "+ Before photo" buttons submitted jobId + kind only, so no photo
+// was ever stored and the talent could not see whether anything had
+// registered (observed live 2026-11-29: the buttons reloaded the page and
+// the completion request then failed on missing evidence).
+import type { EvidenceKind } from "./types";
+
+export const EVIDENCE_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
+export const EVIDENCE_ALLOWED_MIME = ["image/jpeg", "image/png", "image/webp"];
+export const EVIDENCE_ALLOWED_EXT = ["jpg", "jpeg", "png", "webp"];
+
+export function evidenceBucket(): string {
+  return process.env.SUPABASE_JOB_IMAGES_BUCKET ?? "job-images";
+}
+
+/** Storage path for an evidence photo. One row per upload (re-uploads add a new row; the gate only needs one of each kind). */
+export function evidenceStoragePath(jobId: string, kind: EvidenceKind, fileName: string): string {
+  const safe = fileName
+    .toLowerCase()
+    .replace(/[^a-z0-9.]+/g, "-")
+    .replace(/(^-|-$)/g, "")
+    .slice(-80) || "photo";
+  return `${jobId}/${kind.toLowerCase()}-${Date.now()}-${safe}`;
+}
+
+/** Opaque storage key stored on JobEvidence (scheme://bucket/path). */
+export function evidenceStorageKey(path: string): string {
+  return `storage://${evidenceBucket()}/${path}`;
+}
+
+/** Server-side file validation. Returns an error message, or null when valid. */
+export function validateEvidenceFile(file: {
+  name: string;
+  type: string;
+  size: number;
+}): string | null {
+  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  if (!EVIDENCE_ALLOWED_EXT.includes(ext)) {
+    return "Photo must be a JPG, PNG or WebP file.";
+  }
+  if (file.type && !EVIDENCE_ALLOWED_MIME.includes(file.type)) {
+    return "Photo must be a JPG, PNG or WebP file.";
+  }
+  if (file.size <= 0) return "That file looks empty.";
+  if (file.size > EVIDENCE_MAX_BYTES) {
+    return "Photo must be 5 MB or smaller.";
+  }
+  return null;
+}
+
+export interface EvidenceUploadResult {
+  mode: "demo" | "live";
+  storageKey: string;
+}
+
+/**
+ * Upload a validated evidence photo. Demo (no Supabase env): returns a
+ * demo:// placeholder key — the row records the file name, no bytes
+ * leave the server. Live: uploads the bytes to the private job-images
+ * bucket via the Storage REST API (service-role key, server-side only).
+ */
+export async function uploadEvidence(
+  jobId: string,
+  kind: EvidenceKind,
+  file: File,
+): Promise<EvidenceUploadResult> {
+  const path = evidenceStoragePath(jobId, kind, file.name);
+  const base = supabaseUrl();
+  const key = serviceRoleKey();
+  if (!base || !key) {
+    return { mode: "demo", storageKey: `demo://evidence/${path}` };
+  }
+  const url = `${base.replace(/\/$/, "")}/storage/v1/object/${evidenceBucket()}/${path}`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      "Content-Type": file.type || "application/octet-stream",
+      "x-upsert": "true",
+    },
+    body: Buffer.from(await file.arrayBuffer()),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(
+      `Supabase Storage upload failed (${res.status}): ${body.slice(0, 200)}`,
+    );
+  }
+  return { mode: "live", storageKey: evidenceStorageKey(path) };
 }

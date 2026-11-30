@@ -4,6 +4,7 @@ import { requireRole } from "@/lib/session";
 import { db, findJob, acceptedBid, bidsForJob, milestonesForJob, appointmentForJob, privateDetails, proName, milestone1Funded, applicationsForJob, findUser, talentProfileByUserId, proRating, completionCodeFromNotifications, contractForJobId, invitationsForJob } from "@/lib/store";
 import { money, fmtDate, fmtDateTime } from "@/lib/utils";
 import { config } from "@/lib/config";
+import { RATE_TYPE_LABELS } from "@/lib/types";
 import { StatusPill, TierBadge, JobTypeBadge, RiskBadge, Stars, ContractBox } from "@/components/ui";
 import { CustomerNav } from "@/components/DashNav";
 import Chat from "@/components/Chat";
@@ -139,6 +140,19 @@ export default async function CustomerJobPage({ params, searchParams }: { params
                   );
                 })}
               </ul>
+            </section>
+          )}
+
+          {job.type === "CONTRACT" && job.contractTerms && (
+            <section className="card p-5">
+              <h3 className="font-bold text-slate-900">Contract terms</h3>
+              <p className="mt-2 text-sm text-slate-600">
+                {job.contractTerms.durationWeeks !== null && `${job.contractTerms.durationWeeks} weeks · `}
+                {job.contractTerms.rateType && `${RATE_TYPE_LABELS[job.contractTerms.rateType]} · `}
+                {job.contractTerms.rateAmountCents !== null && `${money(job.contractTerms.rateAmountCents)}${job.contractTerms.rateType === "MONTHLY" ? " / month" : ""} · `}
+                {job.contractTerms.startDate && `starts ${job.contractTerms.startDate} · `}
+                {job.contractTerms.renewal ? "renewal possible" : "no renewal"}
+              </p>
             </section>
           )}
 

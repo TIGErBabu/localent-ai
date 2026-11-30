@@ -207,6 +207,19 @@ export class PrismaDataAdapter implements DataAdapter {
   }
 
   /**
+   * Bypass the TTL and re-hydrate unconditionally, so a read-critical gate
+   * sees rows another instance wrote seconds ago. Skipped while the cache
+   * holds unflushed mutations (a wholesale replacement would erase them) —
+   * callers must not have mutated the cache yet in this request, which
+   * holds for the completion-evidence gate (it only reads).
+   */
+  async forceRefresh(): Promise<void> {
+    await this.ready;
+    if (this.hasUnflushedChanges()) return;
+    await this.runHydrate();
+  }
+
+  /**
    * Hydrate the cache from Postgres, retrying transient failures with
    * backoff: up to 3 attempts total (immediate, +400ms, +1200ms). The
    * free-tier transaction pooler refuses connections intermittently under

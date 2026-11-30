@@ -49,6 +49,10 @@ export default async function ProJobPage({ params, searchParams }: { params: Pro
       {sp.error === "code" && <p className="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">That completion code didn&apos;t match. Ask the customer for the 6-digit code they received when funding.</p>}
       {sp.error === "verified" && <p className="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">This gig is licensed work — complete verification to bid. <Link href="/dashboard/pro/profile" className="underline">Complete verification</Link></p>}
       {sp.error === "evidence" && <p className="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">Completion needs at least one BEFORE and one AFTER photo first.</p>}
+      {sp.error === "photo" && <p className="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">Choose a photo to upload (JPG, PNG or WebP, 5 MB max).</p>}
+      {sp.error === "photofailed" && <p className="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">The photo couldn&rsquo;t be saved — try again.</p>}
+      {sp.done === "checkedin" && <p className="mt-3 rounded-xl bg-trust-soft px-4 py-3 text-sm font-semibold text-trust">Checked in on site — the customer has been notified.</p>}
+      {sp.done === "photo" && <p className="mt-3 rounded-xl bg-trust-soft px-4 py-3 text-sm font-semibold text-trust">Photo added — it now counts toward completion.</p>}
       {sp.done === "requested" && <p className="mt-3 rounded-xl bg-trust-soft px-4 py-3 text-sm font-semibold text-trust">Completion requested — the customer has been asked to confirm. The balance auto-releases after the review window if they don&apos;t respond or dispute.</p>}
       <p className="card mt-4 p-5 text-slate-700">{job.description}</p>
 
@@ -108,8 +112,26 @@ export default async function ProJobPage({ params, searchParams }: { params: Pro
                 <h3 className="font-bold text-slate-900">On-site workflow</h3>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <form action={checkInAction}><input type="hidden" name="jobId" value={job.id} /><button className="btn-trust text-sm" type="submit" disabled={!funded}>📍 Check in on site</button></form>
-                  <form action={addEvidenceAction}><input type="hidden" name="jobId" value={job.id} /><input type="hidden" name="kind" value="BEFORE_PHOTO" /><button className="btn-ghost text-sm" type="submit">📷 Add BEFORE photo</button></form>
-                  <form action={addEvidenceAction}><input type="hidden" name="jobId" value={job.id} /><input type="hidden" name="kind" value="AFTER_PHOTO" /><button className="btn-ghost text-sm" type="submit">📷 Add AFTER photo</button></form>
+                </div>
+                <div className="mt-3 space-y-3">
+                  <form action={addEvidenceAction} encType="multipart/form-data" className="flex flex-wrap items-end gap-2">
+                    <input type="hidden" name="jobId" value={job.id} /><input type="hidden" name="kind" value="BEFORE_PHOTO" />
+                    <div>
+                      <label className="label" htmlFor="beforePhoto">Before photo</label>
+                      <input id="beforePhoto" name="photo" type="file" accept="image/jpeg,image/png,image/webp" required className="input" />
+                    </div>
+                    <button className="btn-ghost text-sm" type="submit">📷 Upload BEFORE photo</button>
+                    {hasBefore && <span className="pb-1.5 text-sm font-semibold text-trust">✓ Before photo added</span>}
+                  </form>
+                  <form action={addEvidenceAction} encType="multipart/form-data" className="flex flex-wrap items-end gap-2">
+                    <input type="hidden" name="jobId" value={job.id} /><input type="hidden" name="kind" value="AFTER_PHOTO" />
+                    <div>
+                      <label className="label" htmlFor="afterPhoto">After photo</label>
+                      <input id="afterPhoto" name="photo" type="file" accept="image/jpeg,image/png,image/webp" required className="input" />
+                    </div>
+                    <button className="btn-ghost text-sm" type="submit">📷 Upload AFTER photo</button>
+                    {hasAfter && <span className="pb-1.5 text-sm font-semibold text-trust">✓ After photo added</span>}
+                  </form>
                 </div>
                 {!funded && <p className="mt-2 text-xs text-slate-500">Check-in unlocks once the deposit is funded.</p>}
                 <ul className="mt-3 space-y-1 text-sm text-slate-600">

@@ -57,6 +57,15 @@
 //     invite → accept → application → accept → ACTIVE contract with the
 //     same 30/70 milestones, contract completion/termination hooks, and
 //     the snapshot diff for the two new tables.
+// 11. Talent evidence upload: the "+ Before photo" buttons submitted
+//     jobId + kind only — no file was ever stored, the row carried a fake
+//     key, and the page showed no evidence list or confirmation, so the
+//     worker could not tell anything had registered; then the completion
+//     request read a warm instance's <3s snapshot and falsely rejected
+//     with ?error=evidence (observed live 2026-11-29). Guards: real file
+//     validation + demo-mode upload keys, the evidence diff round-trip,
+//     and forceRefresh() making rows another instance wrote visible
+//     immediately (bypassing the TTL) without erasing unflushed writes.
 
 import { readFileSync } from "node:fs";
 import { PrismaDataAdapter } from "../lib/prisma-adapter";
@@ -103,6 +112,12 @@ import {
   type Row,
   type StoreKey,
 } from "../lib/prisma-mapping";
+import {
+  evidenceStorageKey,
+  storageConfigured,
+  uploadEvidence,
+  validateEvidenceFile,
+} from "../lib/storage";
 import type { JobPost, StoreData } from "../lib/types";
 
 // The adapter refuses to hydrate without a DATABASE_URL; the fake factory
@@ -1042,6 +1057,7 @@ async function main() {
   bidGateTests();
   phaseDDiffTests();
   phaseDFlowTests();
+  await evidenceTests();
   if (failures > 0) {
     console.error(`\n${failures} check(s) FAILED`);
     process.exit(1);
@@ -1819,6 +1835,97 @@ function phaseDFlowTests() {
   } else {
     check("refund path: apply failed", false, rApplied.error);
   }
+}
+
+// ─── Part 11: talent evidence upload (real files + forceRefresh) ─────────────
+async function evidenceTests() {
+  console.log("Part 11: evidence upload (validation, demo keys, diff, forceRefresh):");
+
+  // ── File validation ──
+  check("validateEvidenceFile: jpg/png/webp pass",
+    validateEvidenceFile({ name: "before.jpg", type: "image/jpeg", size: 1024 }) === null &&
+    validateEvidenceFile({ name: "after.PNG", type: "image/png", size: 2048 }) === null &&
+    validateEvidenceFile({ name: "shot.webp", type: "image/webp", size: 512 }) === null);
+  check("validateEvidenceFile: pdf rejected",
+    validateEvidenceFile({ name: "doc.pdf", type: "application/pdf", size: 1024 }) !== null);
+  check("validateEvidenceFile: wrong mime rejected even with a good extension",
+    validateEvidenceFile({ name: "before.jpg", type: "application/pdf", size: 1024 }) !== null);
+  check("validateEvidenceFile: empty file rejected",
+    validateEvidenceFile({ name: "before.jpg", type: "image/jpeg", size: 0 }) !== null);
+  check("validateEvidenceFile: over 5 MB rejected",
+    validateEvidenceFile({ name: "before.jpg", type: "image/jpeg", size: 5 * 1024 * 1024 + 1 }) !== null);
+
+  // ── Demo-mode upload keys (no Supabase env in the test run) ──
+  if (!storageConfigured()) {
+    const png = new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], "before.png", { type: "image/png" });
+    const up = await uploadEvidence("j-ev", "BEFORE_PHOTO", png);
+    check("uploadEvidence (demo): returns a demo://evidence key for the job + kind",
+      up.mode === "demo" &&
+      up.storageKey.startsWith("demo://evidence/j-ev/before_photo-") &&
+      up.storageKey.endsWith("-before.png"));
+    check("evidenceStorageKey: live key shape is storage://job-images/<path>",
+      evidenceStorageKey("j-ev/before_photo-1-before.png") === "storage://job-images/j-ev/before_photo-1-before.png");
+  } else {
+    check("uploadEvidence demo checks skipped (Supabase env present)", true);
+  }
+
+  // ── Diff round-trip: a real storage:// evidence row survives the flush ──
+  const base: StoreData = emptyStoreData();
+  base.jobEvidence.push({
+    id: "ev-1", jobId: "j-ev", uploadedBy: "u-talent", kind: "BEFORE_PHOTO",
+    storageKey: "storage://job-images/j-ev/before_photo-1-before.png", createdAt: ISO,
+  });
+  const dEv = computeStoreDiff(emptyStoreData(), base);
+  check("evidence diff: a new real-key row → exactly one upsert, no deletes",
+    dEv.jobEvidence.upserts.length === 1 &&
+    (dEv.jobEvidence.upserts[0] as Row).storageKey === "storage://job-images/j-ev/before_photo-1-before.png");
+  const payloads = storeToPrismaPayloads(base, (id: string) => id);
+  const back = rowsToStoreData(payloads as unknown as Record<string, unknown[]>);
+  check("evidence round-trip: storage key survives store → payloads → store",
+    back.jobEvidence.length === 1 &&
+    back.jobEvidence[0].storageKey === "storage://job-images/j-ev/before_photo-1-before.png" &&
+    back.jobEvidence[0].kind === "BEFORE_PHOTO");
+
+  // ── forceRefresh: rows another instance wrote become visible at once ──
+  // Reproduces the live 2026-11-29 failure: photos recorded on instance A,
+  // the completion check on instance C read its <3s snapshot and rejected
+  // with ?error=evidence. ensureReady() within the TTL does NOT refresh;
+  // forceRefresh() must — without erasing unflushed writes.
+  const fake = new FakePrisma();
+  const factory = async () => fake.asClient();
+  const c = new PrismaDataAdapter(factory);
+  await c.ready;
+  check("forceRefresh: instance boots with no evidence", c.data().jobEvidence.length === 0);
+  fake.seed("jobEvidence", "id", {
+    id: "ev-late", jobId: "j-ev", uploadedBy: "u-talent", kind: "BEFORE_PHOTO",
+    storageKey: "storage://job-images/j-ev/before_photo-1-before.png", createdAt: T0,
+  });
+  await c.ensureReady();
+  check("forceRefresh: ensureReady within the TTL still hides the late row",
+    !c.data().jobEvidence.some((e) => e.id === "ev-late"));
+  await c.forceRefresh?.();
+  check("forceRefresh: late evidence row visible immediately after forceRefresh",
+    c.data().jobEvidence.some((e) => e.id === "ev-late"));
+  // Dirty-cache guard: a forced refresh must not erase unflushed writes.
+  c.data().refreshTokens.push({
+    id: "rt-ev", userId: "u-cust", tokenHash: "hash-ev",
+    expiresAt: "2026-12-16T10:00:00.000Z", revokedAt: null, createdAt: ISO,
+  });
+  fake.seed("jobEvidence", "id", {
+    id: "ev-later", jobId: "j-ev", uploadedBy: "u-talent", kind: "AFTER_PHOTO",
+    storageKey: "storage://job-images/j-ev/after_photo-1-after.png", createdAt: T0,
+  });
+  await c.forceRefresh?.();
+  check("forceRefresh: skipped while cache is dirty — unflushed mutation kept",
+    c.data().refreshTokens.some((t) => t.id === "rt-ev"));
+  check("forceRefresh: skipped while cache is dirty — newest row not yet visible",
+    !c.data().jobEvidence.some((e) => e.id === "ev-later"));
+  await c.flush();
+  await c.forceRefresh?.();
+  check("forceRefresh: after the flush, both the kept row and the newest evidence are visible",
+    c.data().refreshTokens.some((t) => t.id === "rt-ev") &&
+    c.data().jobEvidence.some((e) => e.id === "ev-later"));
+  await c.disconnect();
 }
 
 void main();

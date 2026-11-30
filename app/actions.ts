@@ -13,7 +13,7 @@ import { takeGigInStore, bidGateReason } from "@/lib/phase-c";
 import { completeContractForJob, endContractInStore, maybeCreateContract, parseAvailability, parseContractTerms, respondInvitationInStore, sendInvitationInStore, terminateContractForJob } from "@/lib/phase-d";
 import { canChat, isJobCustomer, isJobPro } from "@/lib/policy";
 import { computeSplit, maskContacts, milestoneShare, money, nowIso, roundCoord, slugify, uid, GAINESVILLE_CENTER } from "@/lib/utils";
-import { deleteResumeFile, uploadResume, validateResumeFile } from "@/lib/storage";
+import { deleteResumeFile, uploadEvidence, uploadResume, validateEvidenceFile, validateResumeFile } from "@/lib/storage";
 import { config, mergeTalentCategories, resolveRiskLevelForPost } from "@/lib/config";
 import { chargeToEscrow, createConnectAccount, createConnectAccountLink, getStripe, refundPaymentIntent, runBackgroundCheck, sendSms, stripeKeyKind, transferToPro } from "@/lib/adapters";
 import type { User } from "@/lib/types";
@@ -681,16 +681,38 @@ export async function checkInAction(fd: FormData) {
   if (job.status === "SCHEDULED" || job.status === "ACCEPTED") job.status = "IN_PROGRESS";
   notify(job.customerId, "SYSTEM", `Your pro checked in on site for “${job.title}”.`, job.id);
   await persist();
-  redirect(user.role === "TALENT" ? `/jobs/${job.id}` : `/dashboard/pro/jobs/${job.id}`);
+  // ?done=checkedin so the page can confirm the check-in visibly — before
+  // this the redirect carried no signal and the button just re-appeared,
+  // so the worker could not tell whether the check-in had registered
+  // (observed live 2026-11-29: two clicks, no confirmation anywhere).
+  redirect(user.role === "TALENT" ? `/jobs/${job.id}?done=checkedin` : `/dashboard/pro/jobs/${job.id}?done=checkedin`);
 }
 export async function addEvidenceAction(fd: FormData) {
   const user = await me();
   const job = findJob(s(fd, "jobId"));
   if (!job || !isJobPro(user, job)) redirect("/dashboard/pro");
   const kind = s(fd, "kind") === "AFTER_PHOTO" ? "AFTER_PHOTO" : "BEFORE_PHOTO";
-  db().jobEvidence.push({ id: uid("ev"), jobId: job.id, uploadedBy: user.id, kind, storageKey: `${storageScheme()}://evidence/${job.id}/${kind.toLowerCase()}-${Date.now()}`, createdAt: nowIso() });
+  const back = user.role === "TALENT" ? `/jobs/${job.id}` : `/dashboard/pro/jobs/${job.id}`;
+  // Real upload: the old form submitted jobId + kind only, so no photo was
+  // ever stored — the row carried a fake storage key and the worker saw
+  // nothing change. A photo file is now required; without one the action
+  // says so instead of silently recording a fake row.
+  const file = fd.get("photo");
+  if (!(file instanceof File) || file.size === 0) redirect(`${back}?error=photo`);
+  const invalid = validateEvidenceFile(file);
+  if (invalid) redirect(`${back}?error=photo`);
+  let uploaded;
+  try {
+    uploaded = await uploadEvidence(job.id, kind, file);
+  } catch (e) {
+    // A failed upload must never half-record evidence: no row is pushed
+    // and the page says the save failed.
+    console.error("[localent] uploadEvidence failed", e);
+    redirect(`${back}?error=photofailed`);
+  }
+  db().jobEvidence.push({ id: uid("ev"), jobId: job.id, uploadedBy: user.id, kind, storageKey: uploaded.storageKey, createdAt: nowIso() });
   await persist();
-  redirect(user.role === "TALENT" ? `/jobs/${job.id}` : `/dashboard/pro/jobs/${job.id}`);
+  redirect(`${back}?done=photo`);
 }
 export async function proposeChangeOrderAction(fd: FormData) {
   const user = await me();
@@ -730,6 +752,13 @@ export async function requestCompletionAction(fd: FormData) {
     (!!job.completionCodeHash && sha256Hex(providedCode) === job.completionCodeHash) ||
     (config.demoMode && !!job.completionCode && providedCode === job.completionCode);
   if (!codeOk) redirect(user.role === "TALENT" ? `/jobs/${job.id}?error=code` : `/dashboard/pro/jobs/${job.id}?error=code`);
+  // Fresh read before the evidence gate: the photos may have been recorded
+  // by another serverless instance seconds ago, and a warm instance's
+  // snapshot can predate them (3s TTL) — without this the gate falsely
+  // rejects a ready job with ?error=evidence (observed live 2026-11-29).
+  // No mutations have happened yet in this request, so a forced refresh
+  // cannot erase anything.
+  await adapter.forceRefresh?.();
   const ev = db().jobEvidence.filter((e) => e.jobId === job.id);
   if (!ev.some((e) => e.kind === "BEFORE_PHOTO") || !ev.some((e) => e.kind === "AFTER_PHOTO"))
     redirect(user.role === "TALENT" ? `/jobs/${job.id}?error=evidence` : `/dashboard/pro/jobs/${job.id}?error=evidence`);

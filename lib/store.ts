@@ -25,6 +25,17 @@ export interface DataAdapter {
   // unflushed mutations — see lib/prisma-adapter.ts). The in-memory
   // adapter is seeded synchronously at construction, so this is a no-op.
   ensureReady(): Promise<void>;
+  // Force a fresh read from the backing store, bypassing the TTL.
+  // Read-critical gates that must see rows another instance wrote seconds
+  // ago use this: a warm instance's <3s snapshot can otherwise falsely
+  // reject a ready job — the completion-evidence gate in
+  // requestCompletionAction (observed live 2026-11-29: photos recorded on
+  // one instance, the completion check on another read its stale snapshot
+  // and rejected with ?error=evidence). The Prisma adapter re-hydrates
+  // unconditionally unless the cache holds unflushed mutations (a
+  // wholesale replacement would erase those writes); the in-memory
+  // adapter is always current, so it need not implement this.
+  forceRefresh?(): Promise<void>;
 }
 
 class InMemoryAdapter implements DataAdapter {

@@ -6,7 +6,7 @@ import { canApplyToJob, canBidOnJob } from "@/lib/phase-b";
 import { budgetMidpointCents, takeEligibility } from "@/lib/phase-c";
 import { canChat, canSeeAddress, isJobCustomer, isJobPro } from "@/lib/policy";
 import { categoryLabel } from "@/lib/config";
-import { money, fmtDate } from "@/lib/utils";
+import { money, fmtDate, fmtDateTime } from "@/lib/utils";
 import { Empty, ContractBox, JobTypeBadge, RiskBadge, Stars, StatusPill, TierBadge } from "@/components/ui";
 import { RATE_TYPE_LABELS } from "@/lib/types";
 import Chat from "@/components/Chat";
@@ -37,6 +37,11 @@ export default async function JobDetailPage({
   const myProfile = user?.role === "TALENT" ? talentProfileByUserId(user.id) : undefined;
   const milestones = milestonesForJob(job.id);
   const funded = milestone1Funded(job.id);
+  // On-site evidence for the accepted worker's section below.
+  const evidence = db().jobEvidence.filter((e) => e.jobId === job.id);
+  const hasBefore = evidence.some((e) => e.kind === "BEFORE_PHOTO");
+  const hasAfter = evidence.some((e) => e.kind === "AFTER_PHOTO");
+  const checkedIn = evidence.find((e) => e.kind === "CHECKIN");
   const canApply = canApplyToJob(job);
   const canBid = canBidOnJob(job);
   // Phase C: open-gig take eligibility for this viewer (talent only).
@@ -75,6 +80,10 @@ export default async function JobDetailPage({
       {sp.apply === "error" && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">That application couldn&rsquo;t be sent. Check the form and try again.</p>}
       {sp.error === "code" && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">That completion code didn&rsquo;t match. Ask the customer for the code again — it only releases escrow when it matches.</p>}
       {sp.error === "evidence" && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">Add a before photo and an after photo before requesting completion.</p>}
+      {sp.error === "photo" && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">Choose a photo to upload (JPG, PNG or WebP, 5 MB max).</p>}
+      {sp.error === "photofailed" && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">The photo couldn&rsquo;t be saved — try again.</p>}
+      {sp.done === "checkedin" && <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">Checked in on site — the customer has been notified.</p>}
+      {sp.done === "photo" && <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">Photo added — it now counts toward completion.</p>}
       {sp.done === "requested" && <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">Completion requested — the customer confirms and the balance is released.</p>}
       {sp.taken === "1" && <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">You took this gig at {money(takeAmount)}. The employer has been notified — they fund the deposit next, and you can check in on site once it&rsquo;s funded.</p>}
       {sp.take === "cap" && <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">This gig pays more than your current new-taker cap ($150). Complete 3 jobs with an average rating of 4.0 or higher and the cap lifts — see your trust ladder on your dashboard.</p>}
@@ -303,28 +312,51 @@ export default async function JobDetailPage({
         <section className="card p-5">
           <h2 className="font-bold text-slate-900">Your work on this job</h2>
           <p className="mt-1 text-sm text-slate-500">You were accepted for this post. Check in on site, add before/after photos, then enter the customer&rsquo;s completion code to request release.</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <form action={checkInAction}>
-              <input type="hidden" name="jobId" value={job.id} />
-              <button className="btn-action px-3 py-1.5 text-sm" type="submit">Check in on site</button>
-            </form>
-            <form action={addEvidenceAction}>
+          {checkedIn ? (
+            <p className="mt-3 text-sm font-semibold text-trust">✓ Checked in on site {fmtDateTime(checkedIn.createdAt)}</p>
+          ) : (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <form action={checkInAction}>
+                <input type="hidden" name="jobId" value={job.id} />
+                <button className="btn-action px-3 py-1.5 text-sm" type="submit">Check in on site</button>
+              </form>
+            </div>
+          )}
+          <div className="mt-3 space-y-3">
+            <form action={addEvidenceAction} encType="multipart/form-data" className="flex flex-wrap items-end gap-2">
               <input type="hidden" name="jobId" value={job.id} />
               <input type="hidden" name="kind" value="BEFORE_PHOTO" />
-              <button className="btn-ghost px-3 py-1.5 text-sm" type="submit">+ Before photo</button>
+              <div>
+                <label className="label" htmlFor="beforePhoto">Before photo</label>
+                <input id="beforePhoto" name="photo" type="file" accept="image/jpeg,image/png,image/webp" required className="input" />
+              </div>
+              <button className="btn-ghost px-3 py-1.5 text-sm" type="submit">Upload before photo</button>
+              {hasBefore && <span className="pb-1.5 text-sm font-semibold text-trust">✓ Before photo added</span>}
             </form>
-            <form action={addEvidenceAction}>
+            <form action={addEvidenceAction} encType="multipart/form-data" className="flex flex-wrap items-end gap-2">
               <input type="hidden" name="jobId" value={job.id} />
               <input type="hidden" name="kind" value="AFTER_PHOTO" />
-              <button className="btn-ghost px-3 py-1.5 text-sm" type="submit">+ After photo</button>
+              <div>
+                <label className="label" htmlFor="afterPhoto">After photo</label>
+                <input id="afterPhoto" name="photo" type="file" accept="image/jpeg,image/png,image/webp" required className="input" />
+              </div>
+              <button className="btn-ghost px-3 py-1.5 text-sm" type="submit">Upload after photo</button>
+              {hasAfter && <span className="pb-1.5 text-sm font-semibold text-trust">✓ After photo added</span>}
             </form>
           </div>
+          <ul className="mt-3 space-y-1 text-sm text-slate-600">
+            {evidence.map((e) => <li key={e.id}>{e.kind === "CHECKIN" ? "📍" : "📷"} {e.kind.replace(/_/g, " ")} — {fmtDateTime(e.createdAt)}</li>)}
+            {evidence.length === 0 && <li>No check-ins or photos yet.</li>}
+          </ul>
           {funded && job.status !== "COMPLETED" && (
             <form action={requestCompletionAction} className="mt-3 flex gap-2">
               <input type="hidden" name="jobId" value={job.id} />
               <input name="code" required className="input" placeholder="Completion code from the customer" aria-label="Completion code" />
               <button className="btn-action whitespace-nowrap" type="submit">Request completion</button>
             </form>
+          )}
+          {funded && job.status !== "COMPLETED" && (!hasBefore || !hasAfter) && (
+            <p className="mt-2 text-xs text-slate-500">Completion needs a BEFORE and an AFTER photo first.</p>
           )}
           {user && canSeeAddress(user, job) && (
             <p className="mt-3 text-sm text-slate-600">Exact address is visible to you now that the deposit is funded — see your dashboard job page for details.</p>
