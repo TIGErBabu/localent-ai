@@ -745,6 +745,22 @@ export async function decideChangeOrderAction(fd: FormData) {
 }
 export async function requestCompletionAction(fd: FormData) {
   const user = await me();
+  // Fresh read FIRST, before fetching the job: forceRefresh() replaces the
+  // adapter's cache wholesale, so any row fetched before it becomes an
+  // orphan — mutating it afterwards silently loses the write. That is
+  // exactly what happened here (observed live 2026-11-29): the code was
+  // accepted, the photos were present, both milestones were HELD, the
+  // completion notification landed — and the customer never got a Confirm
+  // button, because `job.completionRequestedAt = nowIso()` was set on the
+  // pre-refresh object and the flush diff never saw it. The refresh must
+  // run while no mutations have happened yet in this request (it is skipped
+  // while the cache is dirty), and every read/mutation below uses the
+  // post-refresh cache.
+  // The photos may have been recorded by another serverless instance
+  // seconds ago, and a warm instance's snapshot can predate them (3s TTL)
+  // — without this the evidence gate falsely rejects a ready job with
+  // ?error=evidence (observed live 2026-11-29).
+  await adapter.forceRefresh?.();
   const job = findJob(s(fd, "jobId"));
   if (!job || !isJobPro(user, job)) redirect("/dashboard/pro");
   const providedCode = s(fd, "code");
@@ -752,13 +768,6 @@ export async function requestCompletionAction(fd: FormData) {
     (!!job.completionCodeHash && sha256Hex(providedCode) === job.completionCodeHash) ||
     (config.demoMode && !!job.completionCode && providedCode === job.completionCode);
   if (!codeOk) redirect(user.role === "TALENT" ? `/jobs/${job.id}?error=code` : `/dashboard/pro/jobs/${job.id}?error=code`);
-  // Fresh read before the evidence gate: the photos may have been recorded
-  // by another serverless instance seconds ago, and a warm instance's
-  // snapshot can predate them (3s TTL) — without this the gate falsely
-  // rejects a ready job with ?error=evidence (observed live 2026-11-29).
-  // No mutations have happened yet in this request, so a forced refresh
-  // cannot erase anything.
-  await adapter.forceRefresh?.();
   const ev = db().jobEvidence.filter((e) => e.jobId === job.id);
   if (!ev.some((e) => e.kind === "BEFORE_PHOTO") || !ev.some((e) => e.kind === "AFTER_PHOTO"))
     redirect(user.role === "TALENT" ? `/jobs/${job.id}?error=evidence` : `/dashboard/pro/jobs/${job.id}?error=evidence`);
@@ -794,12 +803,22 @@ export async function confirmCompletionAction(fd: FormData) {
     await persist();
     redirect(`/dashboard/customer/jobs/${job.id}?error=release`);
   }
-  job.status = "COMPLETED";
-  const appt = db().appointments.find((a) => a.jobId === job.id);
+  // Re-fetch before mutating: the release loop awaits Stripe + flushes, and
+  // a cache refresh inside it would orphan the job object fetched at the top
+  // — the same hazard that silently lost completionRequestedAt in
+  // requestCompletionAction (observed live 2026-11-29). The flush inside
+  // releaseMilestone skips refresh while the cache is dirty, so this is
+  // belt-and-braces rather than load-bearing — but the cost of a lost
+  // COMPLETED is a stuck job plus stuck escrow, so re-read from the live
+  // cache. (The ?? job fallback only covers the row vanishing mid-action,
+  // in which case the write below behaves exactly as before.)
+  const liveJob = findJob(job.id) ?? job;
+  liveJob.status = "COMPLETED";
+  const appt = db().appointments.find((a) => a.jobId === liveJob.id);
   if (appt) appt.status = "DONE";
   // Phase D: a completed CONTRACT job completes its contract with it, so
   // the review flow runs on a COMPLETED contract.
-  completeContractForJob(db(), job);
+  completeContractForJob(db(), liveJob);
   await persist();
   redirect(`/dashboard/customer/jobs/${job.id}/review`);
 }
@@ -926,6 +945,15 @@ export async function adminResolveDisputeAction(fd: FormData) {
   const d = db().disputes.find((x) => x.id === s(fd, "disputeId"));
   const job = d ? findJob(d.jobId) : undefined;
   if (!d || !job || d.status !== "OPEN") redirect("/admin/disputes");
+  // Re-fetch before mutating (see confirmCompletionAction): the release /
+  // refund loops await Stripe + flush, and a cache refresh inside them
+  // would orphan the dispute/job objects fetched at the top — the same
+  // hazard that silently lost completionRequestedAt in
+  // requestCompletionAction (observed live 2026-11-29). Re-read both rows
+  // from the live cache; the ?? fallbacks only cover a row vanishing
+  // mid-action, in which case the writes below behave exactly as before.
+  const liveJob = findJob(job.id) ?? job;
+  const liveDispute = db().disputes.find((x) => x.id === d.id) ?? d;
   const release = s(fd, "decision") === "release";
   if (release) {
     // Same crash-safety contract as confirmCompletionAction: a failed
@@ -941,21 +969,21 @@ export async function adminResolveDisputeAction(fd: FormData) {
       await persist();
       redirect("/admin/disputes");
     }
-    job.status = "COMPLETED";
-    d.status = "RESOLVED_RELEASE";
+    liveJob.status = "COMPLETED";
+    liveDispute.status = "RESOLVED_RELEASE";
     // Phase D: releasing a CONTRACT job completes its contract.
-    completeContractForJob(db(), job);
+    completeContractForJob(db(), liveJob);
     audit(admin, "RESOLVE_DISPUTE_RELEASE", "DISPUTE", d.id, "Held escrow released to pro.");
   } else {
     for (const ms of milestonesForJob(job.id)) await refundMilestone(ms.id);
-    job.status = "CANCELLED";
-    d.status = "RESOLVED_REFUND";
+    liveJob.status = "CANCELLED";
+    liveDispute.status = "RESOLVED_REFUND";
     // Phase D: refunding a CONTRACT job terminates its contract.
-    terminateContractForJob(db(), job);
+    terminateContractForJob(db(), liveJob);
     audit(admin, "RESOLVE_DISPUTE_REFUND", "DISPUTE", d.id, "Held escrow refunded to customer.");
   }
-  d.resolution = s(fd, "note") || (release ? "Released to pro after review." : "Refunded to customer after review.");
-  d.resolvedAt = nowIso();
+  liveDispute.resolution = s(fd, "note") || (release ? "Released to pro after review." : "Refunded to customer after review.");
+  liveDispute.resolvedAt = nowIso();
   await persist();
   redirect("/admin/disputes");
 }

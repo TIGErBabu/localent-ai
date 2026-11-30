@@ -35,6 +35,15 @@ export interface DataAdapter {
   // unconditionally unless the cache holds unflushed mutations (a
   // wholesale replacement would erase those writes); the in-memory
   // adapter is always current, so it need not implement this.
+  // WARNING: a refresh REPLACES the cache wholesale — every object fetched
+  // before the call becomes an orphan, and mutating one afterwards
+  // silently loses the write (the flush diff never sees it). Call this
+  // BEFORE fetching any row the action intends to mutate, and re-fetch
+  // after it. Violating this lost `completionRequestedAt` in
+  // requestCompletionAction (observed live 2026-11-29): the code was
+  // accepted and the completion notification landed, but the customer job
+  // page never showed "Confirm completion" because the flag was set on
+  // the pre-refresh job object.
   forceRefresh?(): Promise<void>;
 }
 

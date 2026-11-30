@@ -66,6 +66,17 @@
 //     validation + demo-mode upload keys, the evidence diff round-trip,
 //     and forceRefresh() making rows another instance wrote visible
 //     immediately (bypassing the TTL) without erasing unflushed writes.
+// 12. Completion request vs forceRefresh: the evidence fix called
+//     forceRefresh() AFTER fetching the job — a refresh replaces the cache
+//     wholesale, so the fetched job became an orphan and setting
+//     completionRequestedAt on it never reached the flush diff. The code
+//     was accepted and the completion notification landed, but the customer
+//     job page never showed "Confirm completion" (observed live
+//     2026-11-29: two accepted requests, photos present, both milestones
+//     HELD, job stuck IN PROGRESS). Guards: the stale-reference hazard at
+//     adapter level, the re-fetch-after-refresh pattern persisting, and a
+//     source-order guard pinning forceRefresh() before findJob() inside
+//     requestCompletionAction.
 
 import { readFileSync } from "node:fs";
 import { PrismaDataAdapter } from "../lib/prisma-adapter";
@@ -1058,6 +1069,7 @@ async function main() {
   phaseDDiffTests();
   phaseDFlowTests();
   await evidenceTests();
+  await completionRequestTests();
   if (failures > 0) {
     console.error(`\n${failures} check(s) FAILED`);
     process.exit(1);
@@ -1926,6 +1938,77 @@ async function evidenceTests() {
     c.data().refreshTokens.some((t) => t.id === "rt-ev") &&
     c.data().jobEvidence.some((e) => e.id === "ev-later"));
   await c.disconnect();
+}
+
+// ─── Part 12: completion request must survive forceRefresh ───────────────
+// The evidence fix (Part 11) added forceRefresh() to requestCompletionAction
+// AFTER the job was fetched — but a refresh replaces the adapter cache
+// wholesale, so the fetched job became an orphan: setting
+// completionRequestedAt on it never reached the flush diff, the completion
+// notification still landed, and the customer job page never showed
+// "Confirm completion" (observed live 2026-11-29: code accepted twice,
+// photos present, both milestones HELD, job stuck IN PROGRESS, contract
+// stuck ACTIVE). Guards: (a) the hazard itself, at adapter level —
+// mutating a pre-refresh row reference loses the write; (b) the fixed
+// pattern — re-fetch after the refresh, mutate, flush — persists, and a
+// fresh instance sees the flag (the customer page's Confirm gate);
+// (c) a source-order guard pinning forceRefresh() before the first
+// findJob() inside requestCompletionAction, so the ordering cannot
+// regress silently.
+async function completionRequestTests() {
+  console.log("Part 12: completion request survives forceRefresh (stale-ref hazard):");
+
+  const fake = new FakePrisma();
+  seedFakeDb(fake);
+  const factory = async () => fake.asClient();
+  const c = new PrismaDataAdapter(factory);
+  await c.ready;
+  check("stale-ref setup: job j1 boots with completionRequestedAt null",
+    c.data().jobPosts.find((j) => j.id === "j1")?.completionRequestedAt === null);
+
+  // (a) The hazard: fetch the row, refresh, mutate the OLD reference.
+  const staleJob = c.data().jobPosts.find((j) => j.id === "j1")!;
+  await c.forceRefresh?.();
+  staleJob.completionRequestedAt = ISO;
+  await c.flush();
+  const storedAfterStaleWrite = fake.get("jobPost", "j1")?.completionRequestedAt as Date | null;
+  check("stale-ref hazard: mutating a pre-refresh row reference loses the write",
+    storedAfterStaleWrite === null || storedAfterStaleWrite === undefined,
+    `stored value: ${String(storedAfterStaleWrite)}`);
+
+  // (b) The fixed pattern: re-fetch from the live cache after the refresh.
+  const freshJob = c.data().jobPosts.find((j) => j.id === "j1")!;
+  check("fixed pattern: re-fetch after refresh returns a live row (still null flag)",
+    freshJob !== staleJob && freshJob.completionRequestedAt === null);
+  freshJob.completionRequestedAt = ISO;
+  await c.flush();
+  const storedAfterFreshWrite = fake.get("jobPost", "j1")?.completionRequestedAt as Date | null;
+  check("fixed pattern: re-fetched row's completionRequestedAt persists to the DB",
+    storedAfterFreshWrite instanceof Date && storedAfterFreshWrite.getTime() === new Date(ISO).getTime(),
+    `stored value: ${String(storedAfterFreshWrite)}`);
+  // A fresh instance (the customer's next page load) must see the flag —
+  // that is what renders "Confirm completion & release the balance".
+  const d = new PrismaDataAdapter(factory);
+  await d.ready;
+  check("fixed pattern: a fresh instance sees completionRequestedAt (Confirm gate opens)",
+    d.data().jobPosts.find((j) => j.id === "j1")?.completionRequestedAt === ISO);
+  await c.disconnect();
+  await d.disconnect();
+
+  // (c) Source-order guard: forceRefresh() must precede the first findJob()
+  // inside requestCompletionAction, so the action can never again fetch the
+  // job and then orphan it with a refresh.
+  const actionsSrc = readFileSync(new URL("../app/actions.ts", import.meta.url), "utf8");
+  const fnStart = actionsSrc.indexOf("export async function requestCompletionAction");
+  const fnEnd = actionsSrc.indexOf("\nexport async function", fnStart + 10);
+  const fnBody = actionsSrc.slice(fnStart, fnEnd === -1 ? undefined : fnEnd);
+  const refreshAt = fnBody.indexOf("forceRefresh");
+  const fetchAt = fnBody.indexOf("findJob(");
+  check("source guard: requestCompletionAction calls forceRefresh() before findJob()",
+    refreshAt !== -1 && fetchAt !== -1 && refreshAt < fetchAt,
+    `forceRefresh at ${refreshAt}, findJob at ${fetchAt}`);
+  check("source guard: requestCompletionAction mutates completionRequestedAt after the refresh",
+    fnBody.indexOf("completionRequestedAt = nowIso()") > refreshAt);
 }
 
 void main();
