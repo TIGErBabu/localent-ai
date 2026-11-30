@@ -1,4 +1,4 @@
-import type { CompanyProfile, JobPost, StoreData, TalentProfile, User } from "./types";
+import type { CompanyProfile, JobPost, Notification, StoreData, TalentProfile, User } from "./types";
 import { buildSeed } from "./seed";
 import { config } from "./config";
 import { haversineMiles, inBoundingBox, uid } from "./utils";
@@ -121,6 +121,39 @@ export function notify(userId: string, kind: string, text: string, jobId: string
     id: uid("ntf"), userId, kind, text, jobId,
     read: false, smsSent: false, createdAt: new Date().toISOString(),
   });
+}
+
+// ─── Completion code recovery (production) ───────────────────────────────────
+// The plaintext code is never stored on the job — only its sha256 hash
+// (Nov 16 design, the verification source of truth). The one place the
+// readable code survives is the funding notification sent to the customer at
+// M1 funding (app/actions.ts fundMilestoneAction, production only — demo
+// mode keeps the code on the job instead and sends no notification).
+// Recover it from that notification so the customer's job page can show it
+// again if they missed the alert. Returns null when no matching
+// notification exists (e.g. a job funded before the notification existed) —
+// callers fall back to job.completionCode, which is set in demo mode and on
+// seeded demo jobs.
+export function completionCodeFromNotifications(
+  notifications: Notification[],
+  jobId: string,
+  customerId: string,
+): string | null {
+  const ntf = notifications.find(
+    (n) =>
+      n.jobId === jobId &&
+      n.userId === customerId &&
+      n.kind === "SYSTEM" &&
+      n.text.startsWith("Your completion code for "),
+  );
+  if (!ntf) return null;
+  // The code sits between "is " and ". Give it to your pro…" — match the
+  // whole fixed tail so digits inside the job title can never be mistaken
+  // for the code.
+  const m = ntf.text.match(
+    /is (\d{6})\. Give it to your pro only when the work is fully done — it releases your escrow\./,
+  );
+  return m ? m[1] : null;
 }
 export function audit(admin: User, action: string, targetType: string, targetId: string, detail: string) {
   db().adminAuditLogs.push({

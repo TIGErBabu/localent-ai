@@ -46,6 +46,7 @@
 //     shared accept path, and the trust ladder ($150 cap for the first 3
 //     completed jobs, lifting at 3 completed + avg ≥ 4.0 + no open
 //     disputes), all enforced server-side in lib/phase-c.ts.
+//  8. Completion code recovery (see Part 8 above).
 
 import { PrismaDataAdapter } from "../lib/prisma-adapter";
 import { categoryLabel, defaultRiskLevelForCategory, resolveRiskLevelForPost, talentCategoryOptions } from "../lib/config";
@@ -64,7 +65,7 @@ import {
   TRUST_LADDER_CAP_CENTS,
   TRUST_LADDER_JOBS_REQUIRED,
 } from "../lib/phase-c";
-import { matchTalentForJob } from "../lib/store";
+import { completionCodeFromNotifications, matchTalentForJob } from "../lib/store";
 import {
   computeStoreDiff,
   DELEGATE_BY_KEY,
@@ -1000,6 +1001,7 @@ async function main() {
   milestoneSplitTests();
   phaseCDiffTests();
   phaseCFlowTests();
+  completionCodeTests();
   if (failures > 0) {
     console.error(`\n${failures} check(s) FAILED`);
     process.exit(1);
@@ -1220,6 +1222,69 @@ function phaseCFlowTests() {
   // Ladder constants are the brief's defaults.
   check("ladder constants: $150 cap, 3 jobs to lift",
     TRUST_LADDER_CAP_CENTS === 15000 && TRUST_LADDER_JOBS_REQUIRED === 3);
+}
+
+//  8. Completion code recovery: the plaintext code is never stored on the
+//     job (only its sha256 hash), so the customer's job page recovers it
+//     from the funding notification (lib/store.ts
+//     completionCodeFromNotifications), falling back to job.completionCode
+//     for demo mode / seeded jobs. The match must be scoped to the customer
+//     + job and to the exact notification template, so digits in the job
+//     title can never be mistaken for the code and the taker never matches.
+function completionCodeTests() {
+  console.log("Part 8: completion code recovery from the funding notification");
+  const codeNtf = (id: string, userId: string, jobId: string | null, text: string, kind = "SYSTEM") => ({
+    id, userId, kind, text, jobId, read: false, smsSent: false, createdAt: ISO,
+  });
+  const prodText = (title: string, code: string) =>
+    `Your completion code for “${title}” is ${code}. Give it to your pro only when the work is fully done — it releases your escrow.`;
+
+  const prod = [codeNtf("ntf-code", "u-cust", "job-1", prodText("Drain cleaning", "405160"))];
+  check("exact production notification text → the code",
+    completionCodeFromNotifications(prod, "job-1", "u-cust") === "405160");
+  check("same notification, different job → null",
+    completionCodeFromNotifications(prod, "job-2", "u-cust") === null);
+  check("same notification, different user → null",
+    completionCodeFromNotifications(prod, "job-1", "u-pro") === null);
+  check("same notification, taker/pro id → null (never shown to the taker)",
+    completionCodeFromNotifications(prod, "job-1", "u-pro-flowright") === null);
+
+  // Adversarial: digits inside the job title must never win.
+  const titled = [codeNtf("ntf-t", "u-cust", "job-1", prodText("Fix leak 123456", "739204"))];
+  check("job title containing 6 digits → the real code, not the title digits",
+    completionCodeFromNotifications(titled, "job-1", "u-cust") === "739204");
+
+  // Other notifications must not match, even with digits in the text.
+  const decoys = [
+    codeNtf("ntf-bid", "u-cust", "job-1", "FlowRight Plumbing LLC bid $240 on your kitchen sink leak job.", "NEW_BID"),
+    codeNtf("ntf-checkin", "u-cust", "job-1", "Your pro checked in on site for “Drain cleaning”."),
+    codeNtf("ntf-sys", "u-cust", "job-1", "Your appointment for job 123456 is confirmed for Nov 12."),
+    codeNtf("ntf-garbled", "u-cust", "job-1", "Your completion code for “Drain cleaning” is 405160."),
+  ];
+  check("bid / check-in / other SYSTEM texts with digits → null",
+    completionCodeFromNotifications(decoys, "job-1", "u-cust") === null);
+  check("completion-code prefix but garbled tail → null",
+    completionCodeFromNotifications(
+      [codeNtf("ntf-g", "u-cust", "job-1", "Your completion code for “Drain cleaning” is 405160.")],
+      "job-1", "u-cust") === null);
+  check("no notifications → null",
+    completionCodeFromNotifications([], "job-1", "u-cust") === null);
+
+  // Production shape: job stores NO plaintext (null) + hash only, M1 funded;
+  // the notification is the only source and the page's fallback expression
+  // still resolves to the code.
+  const prodJob = { completionCode: null as string | null, completionCodeHash: "deadbeef" };
+  const shown = completionCodeFromNotifications(prod, "job-1", "u-cust") ?? prodJob.completionCode;
+  check("production-shaped job (plaintext null) → code from the notification",
+    shown === "405160");
+
+  // Demo seed fallback: no completion-code notification exists for job-panel,
+  // so the page falls back to the seeded plaintext code and keeps showing it.
+  const seed = buildSeed();
+  const panel = seed.jobPosts.find((j) => j.id === "job-panel")!;
+  const panelShown = completionCodeFromNotifications(seed.notifications, "job-panel", "u-cust-jordan") ?? panel.completionCode;
+  check("seeded demo job-panel (no notification) → fallback code 739204",
+    panelShown === "739204");
 }
 
 void main();

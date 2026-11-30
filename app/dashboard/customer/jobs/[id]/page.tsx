@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireRole } from "@/lib/session";
-import { db, findJob, acceptedBid, bidsForJob, milestonesForJob, appointmentForJob, privateDetails, proName, milestone1Funded, applicationsForJob, findUser, talentProfileByUserId, proRating } from "@/lib/store";
+import { db, findJob, acceptedBid, bidsForJob, milestonesForJob, appointmentForJob, privateDetails, proName, milestone1Funded, applicationsForJob, findUser, talentProfileByUserId, proRating, completionCodeFromNotifications } from "@/lib/store";
 import { money, fmtDate, fmtDateTime } from "@/lib/utils";
 import { config } from "@/lib/config";
 import { StatusPill, TierBadge, JobTypeBadge, RiskBadge, Stars } from "@/components/ui";
@@ -22,6 +22,11 @@ export default async function CustomerJobPage({ params, searchParams }: { params
   const appt = appointmentForJob(job.id);
   const priv = privateDetails(job.id);
   const funded = milestone1Funded(job.id);
+  // The code is recoverable from the funding notification in production
+  // (the job never stores plaintext); demo mode / seeded jobs keep it on
+  // the job instead. This page is customer-only (requireRole + customerId
+  // check above), so the code is never shown to the taker/pro.
+  const code = completionCodeFromNotifications(db().notifications, job.id, user.id) ?? job.completionCode;
   const changeOrders = db().changeOrders.filter((c) => c.jobId === job.id);
   const evidence = db().jobEvidence.filter((e) => e.jobId === job.id);
   const proProfile = bid ? db().companyProfiles.find((p) => p.userId === bid.proId) : undefined;
@@ -71,10 +76,10 @@ export default async function CustomerJobPage({ params, searchParams }: { params
               <br />Worker receives {money(bid.netPayoutCents)} after the {bid.proCommissionRateBps / 100}% platform commission. Your service fee: {money(bid.customerFeeCents)} total, charged proportionally per milestone.
             </p>
           )}
-          {funded && job.completionCode && job.status !== "COMPLETED" && (
+          {funded && code && job.status !== "COMPLETED" && (
             <div className="mt-4 rounded-xl border-2 border-dashed border-trust/40 bg-trust-soft p-4">
               <p className="text-sm font-bold text-trust">Your completion confirmation code</p>
-              <p className="mt-1 text-3xl font-extrabold tracking-[0.3em] text-trust">{job.completionCode}</p>
+              <p className="mt-1 text-3xl font-extrabold tracking-[0.3em] text-trust">{code}</p>
               <p className="mt-1 text-xs text-slate-600">Give this to your pro on site when the work is done. They enter it to request completion; you still confirm here before the balance is released. If you do nothing and raise no dispute, the balance auto-releases after {config.autoReleaseHours} hours.</p>
             </div>
           )}
