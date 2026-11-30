@@ -1,20 +1,34 @@
 import { requireRole } from "@/lib/session";
-import { config } from "@/lib/config";
+import { allCategoriesForVertical, config } from "@/lib/config";
 import { postJobAction } from "@/app/actions";
 import { CustomerNav } from "@/components/DashNav";
+import { verticalForJobType, VERTICAL_META } from "@/lib/verticals";
+import type { JobType } from "@/lib/types";
 
 export default async function NewJobPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; type?: string }>;
 }) {
   await requireRole("CUSTOMER");
   const sp = await searchParams;
+  // Phase E: landing CTAs preselect the type (?type=JOB from /tech,
+  // ?type=CONTRACT from /freelance). The category picker then shows that
+  // vertical's categories — live ones first, intake-only marked Early
+  // access. CONTRACT posts span freelance + tech roles (a developer on a
+  // 12-week contract is freelance work), so the contract picker offers
+  // both verticals' categories; GIG/JOB pickers stay inside their own.
+  const type: JobType = sp.type === "CONTRACT" ? "CONTRACT" : sp.type === "JOB" ? "JOB" : "GIG";
+  const vertical = verticalForJobType(type);
+  const categories =
+    type === "CONTRACT"
+      ? [...allCategoriesForVertical("freelance"), ...allCategoriesForVertical("tech")]
+      : allCategoriesForVertical(vertical);
   return (
     <div className="mx-auto max-w-2xl">
       <CustomerNav active="new" />
-      <h1 className="text-2xl font-extrabold text-slate-900">Post a job</h1>
-      <p className="mt-1 text-sm text-slate-500">Matched pros and talent within your area get alerted instantly. Your exact address stays private until you fund the deposit.</p>
+      <h1 className="text-2xl font-extrabold text-slate-900">Post a {type === "GIG" ? "gig" : type === "CONTRACT" ? "contract" : "job"}</h1>
+      <p className="mt-1 text-sm text-slate-500">Matched pros and talent within your area get alerted instantly. Your exact address stays private until you fund the deposit. Posting in {VERTICAL_META[vertical].label}.</p>
       {sp.error === "terms" && (
         <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">Those contract terms didn&apos;t check out — duration is 1–104 weeks, the rate must be a positive amount, and the start date a valid date. Fix them and post again.</p>
       )}
@@ -22,7 +36,7 @@ export default async function NewJobPage({
         <div><label className="label" htmlFor="title">What needs doing?</label><input id="title" name="title" required className="input" placeholder="e.g. Kitchen sink leak soaking the cabinet" /></div>
         <div>
           <label className="label" htmlFor="type">What kind of post is this?</label>
-          <select id="type" name="type" className="input" defaultValue="GIG">
+          <select id="type" name="type" className="input" defaultValue={type}>
             <option value="GIG">Gig — one-off home task (verified pros bid)</option>
             <option value="CONTRACT">Contract — multi-week / retainer (pros bid, talent may apply)</option>
             <option value="JOB">Job — employment-style post (talent applies with resume)</option>
@@ -65,7 +79,7 @@ export default async function NewJobPage({
         <div className="grid gap-4 sm:grid-cols-2">
           <div><label className="label" htmlFor="category">Category</label>
             <select id="category" name="category" className="input">
-              {config.categories.map((c) => <option key={c.slug} value={c.slug}>{c.label}{c.launch ? "" : c.group === "tech" ? " (talent role)" : " (coming soon)"}</option>)}
+              {categories.map((c) => <option key={c.slug} value={c.slug}>{c.label}{c.status === "intake-only" ? " (Early access)" : ""}</option>)}
             </select></div>
           <div><label className="label" htmlFor="preferredDate">Preferred date</label><input id="preferredDate" name="preferredDate" type="date" className="input" /></div>
         </div>

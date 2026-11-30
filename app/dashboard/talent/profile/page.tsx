@@ -1,15 +1,16 @@
 import Link from "next/link";
 import { requireRole } from "@/lib/session";
 import { talentProfileByUserId } from "@/lib/store";
-import { categoryLabel, config } from "@/lib/config";
+import { allCategoriesForVertical, categoryLabel, config, type Vertical } from "@/lib/config";
 import { TalentNav } from "@/components/DashNav";
 import { deleteResumeAction, updateTalentProfileAction, uploadResumeAction } from "@/app/actions";
 import ChangePasswordForm from "@/components/ChangePasswordForm";
 
-const GROUPS: { key: "home" | "tech" | "general"; label: string }[] = [
+// Phase E: tag pickers grouped by vertical (same set as registration).
+const GROUPS: { key: Vertical; label: string }[] = [
   { key: "tech", label: "Tech roles" },
-  { key: "home", label: "Home services" },
-  { key: "general", label: "General local work" },
+  { key: "freelance", label: "Freelance — design, product & project" },
+  { key: "local", label: "Local services & general work" },
 ];
 
 const RESUME_MESSAGES: Record<string, { ok: boolean; text: string }> = {
@@ -61,9 +62,12 @@ export default async function TalentProfilePage({
               <div key={g.key}>
                 <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{g.label}</p>
                 <div className="mt-1 flex flex-wrap gap-2">
-                  {config.categories.filter((c) => c.group === g.key).map((c) => (
+                  {allCategoriesForVertical(g.key).map((c) => (
                     <label key={c.slug} className="flex items-center gap-2 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium">
                       <input type="checkbox" name="categories" value={c.slug} defaultChecked={p.categories.includes(c.slug)} className="h-4 w-4 accent-[#1E3A8A]" /> {c.label}
+                      {c.status === "intake-only" && (
+                        <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">Early access</span>
+                      )}
                     </label>
                   ))}
                 </div>

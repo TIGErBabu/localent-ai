@@ -1,8 +1,10 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { adapter, activePackages, findUser, profileByUserId } from "@/lib/store";
+import { adapter, db, findUser, profileByUserId } from "@/lib/store";
+import { getSessionUser } from "@/lib/session";
 import { categoryLabel, config, SERVICE_PACKAGE_CATEGORIES } from "@/lib/config";
 import { money } from "@/lib/utils";
+import { visiblePackages } from "@/lib/verticals";
 import { Empty } from "@/components/ui";
 
 export const metadata: Metadata = {
@@ -18,8 +20,11 @@ export default async function PackagesBrowsePage({
   const sp = await searchParams;
   // Public page, no session — gate freshness like /talent.
   await adapter.ensureReady();
+  const store = db();
+  const viewer = await getSessionUser();
   const category = (sp.category ?? "").trim();
-  const pkgs = activePackages().filter((p) => !category || p.category === category);
+  // Phase E: public surface — test-account packages never appear here.
+  const pkgs = visiblePackages(store, viewer).filter((p) => p.active && (!category || p.category === category));
 
   return (
     <div className="space-y-8">
@@ -65,7 +70,7 @@ export default async function PackagesBrowsePage({
                 <p className="mt-2 line-clamp-3 text-sm text-slate-500">{p.description}</p>
                 <p className="mt-3 text-sm text-slate-600">
                   by {owner?.businessName ?? ownerUser?.name ?? "Localent Pro"}
-                  {owner && owner.isVerified ? " ✓ Verified Pro" : ""}
+                  {owner && owner.isVerified ? " · Verified Pro" : ""}
                 </p>
                 <span className="mt-3 inline-block text-sm font-semibold text-trust group-hover:underline">
                   Book now →

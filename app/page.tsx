@@ -1,16 +1,19 @@
 import Link from "next/link";
-import { adapter, db, proRating } from "@/lib/store";
-import { config } from "@/lib/config";
-import { Stars, TierBadge } from "@/components/ui";
+import { adapter, db } from "@/lib/store";
+import { config, TEST_ACCOUNT_IDS } from "@/lib/config";
+import { VERTICALS, publicProRating, verticalCounts } from "@/lib/verticals";
+import { CategoryIcon, Icon, Stars, TierBadge } from "@/components/ui";
 
+// Phase E gateway: three vertical cards + the persistent switcher (in the
+// header). No category dump, no coming-soon cards anywhere. Featured pros are
+// gated — test-account content never appears on a public surface.
 export default async function HomePage() {
-  // Freshness gate (Nov 29 audit): this public page reads db() with no
-  // session call, so it never passed through getSessionUser()'s
-  // ensureReady() — same gap /talent had. For the in-memory adapter this
-  // is a no-op.
   await adapter.ensureReady();
-  const featured = [...db().companyProfiles]
-    .map((profile) => ({ profile, rating: proRating(profile.userId) }))
+  const store = db();
+  const counts = verticalCounts(store, null);
+  const featured = [...store.companyProfiles]
+    .filter((p) => !TEST_ACCOUNT_IDS.has(p.userId))
+    .map((profile) => ({ profile, rating: publicProRating(store, profile.userId) }))
     .sort((a, b) => b.rating.avg - a.rating.avg || b.rating.count - a.rating.count)
     .slice(0, 3);
 
@@ -26,79 +29,48 @@ export default async function HomePage() {
             Now serving {config.metro}
           </p>
           <h1 className="mt-3 max-w-2xl text-4xl font-extrabold leading-tight tracking-tight md:text-5xl">
-            Local pros, protected payments.
+            One marketplace, three ways to work.
           </h1>
           <p className="mt-4 max-w-2xl text-lg text-white/85">
-            Post a job, get bids from verified local pros, and pay safely through milestone
-            escrow. Your money is only released when you confirm the work is done.
+            Hire a verified local pro, bring in a freelancer for a project, or find your next
+            tech role — every payment runs through milestone escrow, released only when the
+            work is confirmed done.
           </p>
-
-          <form method="GET" action="/directory" className="mt-8 flex max-w-2xl flex-col gap-3 sm:flex-row">
-            <label className="sr-only" htmlFor="hero-q">What do you need done?</label>
-            <input
-              id="hero-q"
-              name="q"
-              type="search"
-              placeholder="What do you need done? e.g. leaking sink"
-              className="input flex-1 border-transparent"
-            />
-            <label className="sr-only" htmlFor="hero-category">Category</label>
-            <select id="hero-category" name="category" defaultValue="" className="input sm:w-48">
-              <option value="">All categories</option>
-              {config.categories.map((c) => (
-                <option key={c.slug} value={c.slug}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-            <button type="submit" className="btn-action whitespace-nowrap">
-              Find a pro
-            </button>
-          </form>
-
           <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2 text-sm text-white/80">
-            <span>✓ Escrow held until you confirm</span>
-            <span>✓ Verified Pros background-checked</span>
-            <span>✓ No contact sharing before funding</span>
+            <span className="inline-flex items-center gap-1.5"><Icon name="shield" className="h-4 w-4" /> Escrow held until you confirm</span>
+            <span className="inline-flex items-center gap-1.5"><Icon name="check" className="h-4 w-4" /> Verified Pros background-checked</span>
+            <span className="inline-flex items-center gap-1.5"><Icon name="pin" className="h-4 w-4" /> No contact sharing before funding</span>
           </div>
         </div>
       </section>
 
-      {/* Categories */}
+      {/* The three verticals */}
       <section>
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h2 className="text-2xl font-extrabold tracking-tight text-slate-900">What do you need?</h2>
-            <p className="mt-1 text-slate-500">Launching in {config.metro} with three trades — more on the way.</p>
-          </div>
-          <Link href="/directory" className="text-sm font-semibold text-trust hover:underline">
-            Browse all pros →
-          </Link>
-        </div>
-        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {config.categories.map((c) =>
-            c.launch ? (
-              <Link key={c.slug} href={`/services/${c.slug}`} className="card group p-5 transition hover:border-trust">
-                <div className="flex items-start justify-between gap-3">
-                  <span className="text-3xl" aria-hidden>{c.icon}</span>
-                  <span className="text-trust transition group-hover:translate-x-0.5" aria-hidden>→</span>
-                </div>
-                <h3 className="mt-3 font-bold text-slate-900">{c.label}</h3>
-                <p className="mt-1 text-sm text-slate-500">{c.blurb}</p>
+        <h2 className="text-2xl font-extrabold tracking-tight text-slate-900">Where to?</h2>
+        <p className="mt-1 text-slate-500">Pick the room you came for — each one is its own marketplace.</p>
+        <div className="mt-6 grid gap-4 md:grid-cols-3">
+          {VERTICALS.map((v) => {
+            const c = counts[v.id];
+            const stat =
+              v.id === "local"
+                ? `${c.openPosts} open gig${c.openPosts === 1 ? "" : "s"} · ${c.pros} pros · ${c.packages} fixed-price package${c.packages === 1 ? "" : "s"}`
+                : v.id === "freelance"
+                  ? `${c.openPosts} open contract${c.openPosts === 1 ? "" : "s"} · early access — founding freelancers joining now`
+                  : `${c.openPosts} open job${c.openPosts === 1 ? "" : "s"} · ${c.talent} talent profile${c.talent === 1 ? "" : "s"} with resumes on file`;
+            const icon = v.id === "local" ? "home" : v.id === "freelance" ? "briefcase" : "code";
+            return (
+              <Link key={v.id} href={v.route} className="card group flex flex-col p-6 transition hover:border-trust">
+                <CategoryIcon icon={icon} />
+                <h3 className="mt-4 text-xl font-extrabold tracking-tight text-slate-900">{v.label}</h3>
+                <p className="mt-1 text-xs font-bold uppercase tracking-wide text-slate-400">{v.audience}</p>
+                <p className="mt-3 flex-1 text-sm leading-relaxed text-slate-500">{v.blurb}</p>
+                <p className="mt-4 text-sm font-semibold text-trust">{stat}</p>
+                <span className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-trust group-hover:underline">
+                  Enter {v.label} <Icon name="arrow" className="h-4 w-4" />
+                </span>
               </Link>
-            ) : (
-              <div key={c.slug} className="card p-5 opacity-75">
-                <div className="flex items-start justify-between gap-3">
-                  <span className="text-3xl" aria-hidden>{c.icon}</span>
-                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-500">
-                    Coming soon
-                  </span>
-                </div>
-                <h3 className="mt-3 font-bold text-slate-900">{c.label}</h3>
-                <p className="mt-1 text-sm text-slate-500">{c.blurb}</p>
-              </div>
-            ),
-          )}
+            );
+          })}
         </div>
       </section>
 
@@ -155,8 +127,8 @@ export default async function HomePage() {
               <p className="mt-3 text-sm text-slate-500">
                 {profile.locationLabel} · Responds in ~{profile.responseTimeHours}h · {profile.yearsInBusiness} yrs in business
               </p>
-              <span className="mt-3 inline-block text-sm font-semibold text-trust group-hover:underline">
-                View storefront →
+              <span className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-trust group-hover:underline">
+                View storefront <Icon name="arrow" className="h-4 w-4" />
               </span>
             </Link>
           ))}

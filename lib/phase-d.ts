@@ -39,7 +39,7 @@
 //    (a talent can be busy off-platform and still look free, or free
 //    between platform jobs).
 
-import { categoryLabel, config } from "./config";
+import { categoryLabel, config, type Vertical } from "./config";
 import { submitApplicationInStore } from "./phase-b";
 import { completedJobsForWorker } from "./phase-c";
 import type {
@@ -167,8 +167,13 @@ export type TalentSort = "rating" | "completed" | "newest";
 export interface TalentSearchParams {
   q?: string;
   category?: string;
-  /** "tech" | "home" | "general" — the "Software & tech" view. */
+  /** Legacy group name ("tech" | "home" | "general") — mapped to a vertical.
+   * Prefer `vertical` for new callers. */
   group?: string;
+  /** Phase E: pin the search to one vertical. A profile matches when any
+   * of its built-in categories belongs to that vertical; a profile with
+   * only custom roles is unclassifiable and matches everywhere. */
+  vertical?: string;
   scope?: SearchScope;
   minYears?: number;
   /** Default "available": only AVAILABLE profiles. "all" shows every status. */
@@ -183,15 +188,18 @@ export interface TalentSearchResult {
   completedJobs: number;
 }
 
-/** Category group for a slug ("tech" | "home" | "general"), or null for an
- *  unknown slug. */
+/** Vertical for a slug ("local" | "freelance" | "tech"), or null for an
+ * unknown slug. (Phase E: replaces the old home/tech/general grouping —
+ * each category belongs to exactly one vertical.) */
 export function categoryGroup(slug: string): string | null {
-  return config.categories.find((c) => c.slug === slug)?.group ?? null;
+  return config.categories.find((c) => c.slug === slug)?.vertical ?? null;
 }
 
-/** Slugs in one group — used by the group filter on /talent and /jobs. */
+/** Slugs in one vertical — used by the group filter on /talent and /jobs.
+ * Legacy group names map on: "tech" → tech, "home" | "general" → local. */
 export function groupCategorySlugs(group: string): string[] {
-  return config.categories.filter((c) => c.group === group).map((c) => c.slug);
+  const vertical = group === "tech" ? "tech" : group === "freelance" ? "freelance" : "local";
+  return config.categories.filter((c) => c.vertical === vertical).map((c) => c.slug);
 }
 
 export function searchTalent(store: StoreData, params: TalentSearchParams): TalentSearchResult[] {
@@ -199,6 +207,21 @@ export function searchTalent(store: StoreData, params: TalentSearchParams): Tale
   const category = (params.category ?? "").trim();
   const group = (params.group ?? "").trim();
   const groupSlugs = group ? new Set(groupCategorySlugs(group)) : null;
+  // Phase E vertical pin: explicit `vertical` wins; legacy `group` maps
+  // onto it. The profile-level vertical check below enforces isolation —
+  // a category from another vertical simply matches no profile in this
+  // vertical's set (a profile only counts when one of its built-in
+  // categories belongs to the vertical).
+  const vertical =
+    params.vertical === "local" || params.vertical === "freelance" || params.vertical === "tech"
+      ? params.vertical
+      : group === "tech"
+        ? "tech"
+        : group === "freelance"
+          ? "freelance"
+          : group
+            ? "local"
+            : null;
   const scope = params.scope ?? "gainesville";
   const minYears = params.minYears ?? 0;
   const availability = params.availability ?? "available";
@@ -209,6 +232,14 @@ export function searchTalent(store: StoreData, params: TalentSearchParams): Tale
     if (availability === "available" && p.availability !== "AVAILABLE") continue;
     if (category && !p.categories.includes(category)) continue;
     if (groupSlugs && !p.categories.some((c) => groupSlugs.has(c))) continue;
+    if (vertical) {
+      const known = p.categories
+        .map((c) => config.categories.find((x) => x.slug === c)?.vertical ?? null)
+        .filter((v): v is Vertical => v !== null);
+      // Profiles with only custom roles are unclassifiable: they match
+      // every vertical rather than none.
+      if (known.length > 0 && !known.includes(vertical)) continue;
+    }
     if (p.yearsExperience < minYears) continue;
     if (!matchesScope(p.locationLat, p.locationLng, p.locationLabel, scope)) continue;
     if (needle) {

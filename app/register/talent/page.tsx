@@ -1,22 +1,37 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { registerTalentAction } from "@/app/actions";
-import { config } from "@/lib/config";
+import { allCategoriesForVertical, config, type Vertical } from "@/lib/config";
 
 export const metadata: Metadata = { title: "Join as talent" };
 
-const GROUPS: { key: "home" | "tech" | "general"; label: string }[] = [
+// Phase E: tag pickers are grouped by vertical. Live categories first;
+// intake-only categories are offered too, marked Early access — they are
+// the intake tags for verticals with no live supply yet.
+const GROUPS: { key: Vertical; label: string }[] = [
   { key: "tech", label: "Tech roles" },
-  { key: "home", label: "Home services" },
-  { key: "general", label: "General local work" },
+  { key: "freelance", label: "Freelance — design, product & project" },
+  { key: "local", label: "Local services & general work" },
 ];
+
+const SOURCE_COPY: Record<string, { title: string; body: string }> = {
+  "tech-priority": {
+    title: "Early access — priority matching",
+    body: "You are joining Tech Jobs before it opens widely. Upload your resume and pick your roles and stacks below — early profiles get matched first when employers start hiring in Gainesville.",
+  },
+  "freelance-founding": {
+    title: "Founding Freelancer — early access",
+    body: "You are joining Freelance as a founding member. Set up your profile now and you will be live the day the first project briefs land — founding members keep their early profile badge as the marketplace grows.",
+  },
+};
 
 export default async function RegisterTalentPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; source?: string }>;
 }) {
   const sp = await searchParams;
+  const sourceCopy = sp.source ? SOURCE_COPY[sp.source] : undefined;
 
   return (
     <div className="mx-auto max-w-lg space-y-6">
@@ -24,10 +39,17 @@ export default async function RegisterTalentPage({
         <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">Join Localent as talent</h1>
         <p className="mt-1 text-sm text-slate-500">
           Create your talent profile — headline, skills and resume — so employers and customers in{" "}
-          {config.metro} can find you. Software developers, data analysts, engineers, tradespeople and
-          local helpers are all welcome. Job posts and applications open in the next phase; your profile
-          is the first step.
+          {config.metro} can find you. Software developers, data analysts, engineers, designers,
+          tradespeople and local helpers are all welcome. Your profile is searchable from the day
+          you create it.
         </p>
+
+        {sourceCopy && (
+          <div className="mt-4 rounded-xl bg-trust-soft px-4 py-3" role="status">
+            <p className="text-sm font-bold text-trust">{sourceCopy.title}</p>
+            <p className="mt-1 text-sm text-slate-600">{sourceCopy.body}</p>
+          </div>
+        )}
 
         {sp.error === "exists" && (
           <p className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm font-semibold text-red-700" role="alert">
@@ -66,14 +88,18 @@ export default async function RegisterTalentPage({
           </div>
           <fieldset>
             <legend className="label">What do you do? (pick all that apply)</legend>
+            <p className="mb-3 text-xs text-slate-500">Roles marked Early access are intake tags for verticals still opening — pick them and you will be matched first when that work goes live.</p>
             <div className="space-y-3">
               {GROUPS.map((g) => (
                 <div key={g.key}>
                   <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{g.label}</p>
                   <div className="mt-1 flex flex-wrap gap-2">
-                    {config.categories.filter((c) => c.group === g.key).map((c) => (
+                    {allCategoriesForVertical(g.key).map((c) => (
                       <label key={c.slug} className="flex items-center gap-2 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium">
                         <input type="checkbox" name="categories" value={c.slug} className="h-4 w-4 accent-[#1E3A8A]" /> {c.label}
+                        {c.status === "intake-only" && (
+                          <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">Early access</span>
+                        )}
                       </label>
                     ))}
                   </div>
@@ -124,7 +150,7 @@ export default async function RegisterTalentPage({
           </li>
           <li>
             <span className="font-semibold text-slate-800">Your resume stays private — </span>
-            only you (and Localent admins) can download it until job applications open.
+            only you (and Localent admins) can download it until you apply to a post.
           </li>
           <li>
             <span className="font-semibold text-slate-800">No fees to join — </span>

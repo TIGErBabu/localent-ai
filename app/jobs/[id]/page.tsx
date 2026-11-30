@@ -5,6 +5,7 @@ import { adapter, db, findJob, findUser, acceptedBid, applicationsForJob, applic
 import { canApplyToJob, canBidOnJob } from "@/lib/phase-b";
 import { budgetMidpointCents, takeEligibility } from "@/lib/phase-c";
 import { canChat, canSeeAddress, isJobCustomer, isJobPro } from "@/lib/policy";
+import { isTestUserId } from "@/lib/verticals";
 import { categoryLabel } from "@/lib/config";
 import { money, fmtDate, fmtDateTime } from "@/lib/utils";
 import { Empty, ContractBox, JobTypeBadge, RiskBadge, Stars, StatusPill, TierBadge } from "@/components/ui";
@@ -27,6 +28,11 @@ export default async function JobDetailPage({
   const user = await getSessionUser();
   const job = findJob(id);
   if (!job) notFound();
+  // Phase E scrub: a test-account post is invisible to the public — the
+  // poster, the accepted worker and admins still see it (owner views).
+  if (isTestUserId(db(), job.customerId) && !(user && (user.role === "ADMIN" || isJobCustomer(user, job) || isJobPro(user, job)))) {
+    notFound();
+  }
 
   const isOwner = !!user && isJobCustomer(user, job);
   const isWorker = !!user && isJobPro(user, job);
@@ -62,7 +68,7 @@ export default async function JobDetailPage({
   return (
     <div className="space-y-6">
       <div>
-        <Link href="/jobs" className="text-sm font-semibold text-trust">← All jobs</Link>
+        <Link href={`/jobs?type=${job.type}`} className="text-sm font-semibold text-trust">← All {job.type === "GIG" ? "gigs" : job.type === "CONTRACT" ? "contracts" : "jobs"}</Link>
         <div className="mt-2 flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-2xl font-extrabold text-slate-900">{job.title}</h1>

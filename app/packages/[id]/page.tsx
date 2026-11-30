@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getSessionUser } from "@/lib/session";
-import { adapter, findPackage, findUser, profileByUserId, proRating } from "@/lib/store";
+import { adapter, db, findPackage, findUser, profileByUserId, proRating } from "@/lib/store";
 import { categoryLabel, config } from "@/lib/config";
 import { computeSplit, money } from "@/lib/utils";
 import { Stars, TierBadge } from "@/components/ui";
 import { bookPackageAction } from "@/app/actions";
+import { isTestUserId } from "@/lib/verticals";
 
 export default async function PackageDetailPage({
   params,
@@ -20,6 +21,11 @@ export default async function PackageDetailPage({
   const user = await getSessionUser();
   const pkg = findPackage(id);
   if (!pkg) notFound();
+  // Phase E scrub: a test-account package is invisible to the public — the
+  // owner and admins still see it.
+  if (isTestUserId(db(), pkg.ownerId) && !(user && (user.role === "ADMIN" || user.id === pkg.ownerId))) {
+    notFound();
+  }
   const owner = profileByUserId(pkg.ownerId);
   const ownerUser = findUser(pkg.ownerId);
   const rating = proRating(pkg.ownerId);

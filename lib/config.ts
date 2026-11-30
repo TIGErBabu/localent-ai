@@ -6,17 +6,43 @@ function intEnv(name: string, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
+export type Vertical = "local" | "freelance" | "tech";
+export type CategoryStatus = "live" | "intake-only";
+
 export interface Category {
   slug: string;
   label: string;
   blurb: string;
+  /** Key into the hand-rolled SVG icon set (components/ui.tsx `Icon`). */
   icon: string;
-  launch: boolean;
-  // Phase A: categories are also talent-profile tags, so they are grouped —
-  // home services, tech roles, and general local work. `launch` still means
-  // "live in the home-services marketplace"; talent profiles may use any group.
-  group: "home" | "tech" | "general";
+  /** The ONE vertical a category belongs to — a category never appears in
+   * another vertical's browse, search or dropdown (Phase E isolation). */
+  vertical: Vertical;
+  /** "live" = has live supply and renders on public browse/search/dropdown
+   * surfaces. "intake-only" = no live supply yet; appears ONLY inside
+   * intake-form tag pickers (talent registration / profile), never as a
+   * browse card. There is no coming-soon state anywhere public. */
+  status: CategoryStatus;
 }
+
+// ─── Production data scrub (Phase E) ────────────────────────────────────────
+// Smoke-test accounts, created during live verification. Their content is
+// GATED from every public surface (see lib/verticals.ts) — never deleted:
+// FK chains + escrow-held Stripe test PaymentIntents make deletion unsafe.
+// Admin pages and owner views still show everything.
+export const TEST_ACCOUNT_EMAILS: ReadonlySet<string> = new Set([
+  "smoke4.test@localent.dev",
+  "smokepro.test@localent.dev",
+  "test-talent@localent.dev",
+  "sparktest@localent.dev",
+]);
+export const TEST_ACCOUNT_IDS: ReadonlySet<string> = new Set([
+  "9fc9306e-246a-493a-97d5-0813daa8247c", // smoke4.test (customer)
+  "d5bb9e4a-61a6-44de-8aec-8cd10c0ccc60", // smokepro.test (pro)
+  "635f2a97-e431-4534-b62e-e78a3b8598b8", // test-talent (talent)
+  // sparktest@localent.dev (pro, verification IN_REVIEW) — id not recorded;
+  // the email set above covers it wherever the user row is loaded.
+]);
 
 export const config = {
   // DEMO MODE: env flag DEMO_MODE, default true until Supabase lands and the
@@ -31,48 +57,57 @@ export const config = {
   autoReleaseHours: intEnv("AUTO_RELEASE_HOURS", 72),
   matchedProLimit: intEnv("MATCHED_PRO_LIMIT", 5),
   milestoneDepositPct: 30, // milestone 1 = 30% deposit/materials, milestone 2 = balance
+  // Phase E canonical config: one entry per category, one vertical each,
+  // live status = live supply on the ground. "UX / UI Designer" and
+  // "UI / UX Designer" collapse to the single canonical ui-ux-designer
+  // (label "UI/UX Designer") — a duplicate is impossible by construction
+  // (single source of truth; Part 14 asserts slug/label uniqueness).
   categories: [
-    { slug: "plumbing", label: "Plumbing", blurb: "Leaks, water heaters, drains, repipes and emergency repairs.", icon: "🔧", launch: true, group: "home" },
-    { slug: "electrical", label: "Electrical", blurb: "Panels, ceiling fans, lighting, EV chargers and safety fixes.", icon: "⚡", launch: true, group: "home" },
-    { slug: "handyman", label: "Handyman", blurb: "Drywall, decks, doors, mounting and the whole odd-job list.", icon: "🛠️", launch: true, group: "home" },
-    { slug: "carpentry", label: "Carpentry", blurb: "Custom shelving, trim, framing and repairs.", icon: "🪚", launch: false, group: "home" },
-    { slug: "gardening", label: "Gardening", blurb: "Yard cleanup, irrigation and landscaping help.", icon: "🌿", launch: false, group: "home" },
-    { slug: "cleaning", label: "Cleaning", blurb: "Deep cleans, move-out cleans and recurring service.", icon: "🧹", launch: false, group: "home" },
-    // Phase A tech roles: talent profiles are job-agnostic, so software and
-    // other tech talent can register from day one (job posts for these roles
-    // land in Phase B; employer search in Phase D).
-    { slug: "software-developer", label: "Software Developer", blurb: "Web, mobile and backend development.", icon: "💻", launch: false, group: "tech" },
-    { slug: "data-analyst", label: "Data Analyst", blurb: "Dashboards, reporting and data analysis.", icon: "📊", launch: false, group: "tech" },
-    { slug: "data-engineer", label: "Data Engineer", blurb: "Pipelines, warehouses and data infrastructure.", icon: "🗄️", launch: false, group: "tech" },
-    { slug: "data-scientist", label: "Data Scientist", blurb: "Models, experiments and insight from data.", icon: "🔬", launch: false, group: "tech" },
-    { slug: "ai-engineer", label: "AI Engineer", blurb: "LLM apps, agents, RAG and applied AI.", icon: "🤖", launch: false, group: "tech" },
-    { slug: "ml-engineer", label: "ML Engineer", blurb: "Training, evaluating and shipping models.", icon: "🧠", launch: false, group: "tech" },
-    { slug: "mechanical-engineer", label: "Mechanical Engineer", blurb: "Design, CAD and mechanical systems.", icon: "⚙️", launch: false, group: "tech" },
-    { slug: "electrical-engineer", label: "Electrical Engineer", blurb: "Circuits, embedded systems and power design.", icon: "🔌", launch: false, group: "tech" },
-    { slug: "civil-engineer", label: "Civil Engineer", blurb: "Structures, site work and infrastructure.", icon: "🏗️", launch: false, group: "tech" },
-    { slug: "production-engineer", label: "Production Engineer", blurb: "Manufacturing lines, throughput and quality.", icon: "🏭", launch: false, group: "tech" },
-    { slug: "manufacturing-engineer", label: "Manufacturing Engineer", blurb: "Processes, tooling and production systems.", icon: "🔩", launch: false, group: "tech" },
-    { slug: "systems-engineer", label: "Systems Engineer", blurb: "Requirements, integration and system design.", icon: "🛰️", launch: false, group: "tech" },
-    { slug: "network-engineer", label: "Network Engineer", blurb: "Networks, routing and connectivity.", icon: "🌐", launch: false, group: "tech" },
-    { slug: "embedded-engineer", label: "Embedded Engineer", blurb: "Firmware, microcontrollers and IoT devices.", icon: "🔌", launch: false, group: "tech" },
-    { slug: "robotics-engineer", label: "Robotics Engineer", blurb: "Robots, automation and control systems.", icon: "🦾", launch: false, group: "tech" },
-    { slug: "cloud-architect", label: "Cloud Architect", blurb: "Cloud infrastructure, architecture and migration.", icon: "☁️", launch: false, group: "tech" },
-    { slug: "cybersecurity-analyst", label: "Cybersecurity Analyst", blurb: "Security monitoring, audits and hardening.", icon: "🛡️", launch: false, group: "tech" },
-    { slug: "project-manager", label: "Project Manager", blurb: "Plans, coordination and delivery.", icon: "📋", launch: false, group: "tech" },
-    { slug: "operations-manager", label: "Operations Manager", blurb: "Day-to-day operations and process improvement.", icon: "⚙️", launch: false, group: "tech" },
-    { slug: "business-analyst", label: "Business Analyst", blurb: "Requirements, analysis and stakeholder work.", icon: "📈", launch: false, group: "tech" },
-    { slug: "designer", label: "UX / UI Designer", blurb: "Product, web and mobile interface design.", icon: "🎨", launch: false, group: "tech" },
-    { slug: "product-designer", label: "Product Designer", blurb: "End-to-end product and experience design.", icon: "✏️", launch: false, group: "tech" },
-    { slug: "ui-ux-designer", label: "UI / UX Designer", blurb: "Interfaces, flows and user research.", icon: "🖌️", launch: false, group: "tech" },
-    { slug: "product-manager", label: "Product Manager", blurb: "Roadmaps, requirements and delivery.", icon: "🗂️", launch: false, group: "tech" },
-    { slug: "qa-engineer", label: "QA Engineer", blurb: "Testing, automation and quality assurance.", icon: "🧪", launch: false, group: "tech" },
-    { slug: "devops-engineer", label: "DevOps Engineer", blurb: "CI/CD, cloud and infrastructure.", icon: "☁️", launch: false, group: "tech" },
-    // General local work (scope doc Nov 24: students, chores, babysitters, nannies).
-    { slug: "moving", label: "Moving Help", blurb: "Loading, unloading and local moves.", icon: "📦", launch: false, group: "general" },
-    { slug: "babysitting", label: "Babysitter", blurb: "Childcare by the hour, evenings and weekends.", icon: "🧒", launch: false, group: "general" },
-    { slug: "nanny", label: "Nanny", blurb: "Regular childcare for families.", icon: "👶", launch: false, group: "general" },
-    { slug: "tutoring", label: "Tutor", blurb: "School subjects, test prep and language help.", icon: "📚", launch: false, group: "general" },
-    { slug: "errands", label: "Errands", blurb: "Pickups, deliveries and day-to-day errands.", icon: "🏃", launch: false, group: "general" },
+    // Local Services — live supply today (verified pros + open SIMPLE gigs).
+    { slug: "plumbing", label: "Plumbing", blurb: "Leaks, water heaters, drains, repipes and emergency repairs.", icon: "droplet", vertical: "local", status: "live" },
+    { slug: "electrical", label: "Electrical", blurb: "Panels, ceiling fans, lighting, EV chargers and safety fixes.", icon: "bolt", vertical: "local", status: "live" },
+    { slug: "handyman", label: "Handyman", blurb: "Drywall, decks, doors, mounting and the whole odd-job list.", icon: "hammer", vertical: "local", status: "live" },
+    { slug: "moving", label: "Moving Help", blurb: "Loading, unloading and local moves.", icon: "box", vertical: "local", status: "live" },
+    { slug: "cleaning", label: "Cleaning", blurb: "Deep cleans, move-out cleans and recurring service.", icon: "spark", vertical: "local", status: "live" },
+    // Local Services — intake-only (no live supply; tag pickers only).
+    { slug: "carpentry", label: "Carpentry", blurb: "Custom shelving, trim, framing and repairs.", icon: "layers", vertical: "local", status: "intake-only" },
+    { slug: "gardening", label: "Gardening", blurb: "Yard cleanup, irrigation and landscaping help.", icon: "leaf", vertical: "local", status: "intake-only" },
+    { slug: "babysitting", label: "Babysitter", blurb: "Childcare by the hour, evenings and weekends.", icon: "heart", vertical: "local", status: "intake-only" },
+    { slug: "nanny", label: "Nanny", blurb: "Regular childcare for families.", icon: "heart", vertical: "local", status: "intake-only" },
+    { slug: "tutoring", label: "Tutor", blurb: "School subjects, test prep and language help.", icon: "book", vertical: "local", status: "intake-only" },
+    { slug: "errands", label: "Errands", blurb: "Pickups, deliveries and day-to-day errands.", icon: "clock", vertical: "local", status: "intake-only" },
+    // Tech Jobs — live supply today (open JOB post + talent profiles).
+    { slug: "software-developer", label: "Software Developer", blurb: "Web, mobile and backend development.", icon: "code", vertical: "tech", status: "live" },
+    { slug: "data-analyst", label: "Data Analyst", blurb: "Dashboards, reporting and data analysis.", icon: "chart", vertical: "tech", status: "live" },
+    // Tech Jobs — intake-only (talent tags; no open JOB posts yet).
+    { slug: "data-engineer", label: "Data Engineer", blurb: "Pipelines, warehouses and data infrastructure.", icon: "database", vertical: "tech", status: "intake-only" },
+    { slug: "data-scientist", label: "Data Scientist", blurb: "Models, experiments and insight from data.", icon: "chart", vertical: "tech", status: "intake-only" },
+    { slug: "ai-engineer", label: "AI Engineer", blurb: "LLM apps, agents, RAG and applied AI.", icon: "cpu", vertical: "tech", status: "intake-only" },
+    { slug: "ml-engineer", label: "ML Engineer", blurb: "Training, evaluating and shipping models.", icon: "cpu", vertical: "tech", status: "intake-only" },
+    { slug: "mechanical-engineer", label: "Mechanical Engineer", blurb: "Design, CAD and mechanical systems.", icon: "gear", vertical: "tech", status: "intake-only" },
+    { slug: "electrical-engineer", label: "Electrical Engineer", blurb: "Circuits, embedded systems and power design.", icon: "bolt", vertical: "tech", status: "intake-only" },
+    { slug: "civil-engineer", label: "Civil Engineer", blurb: "Structures, site work and infrastructure.", icon: "building", vertical: "tech", status: "intake-only" },
+    { slug: "production-engineer", label: "Production Engineer", blurb: "Manufacturing lines, throughput and quality.", icon: "gear", vertical: "tech", status: "intake-only" },
+    { slug: "manufacturing-engineer", label: "Manufacturing Engineer", blurb: "Processes, tooling and production systems.", icon: "gear", vertical: "tech", status: "intake-only" },
+    { slug: "systems-engineer", label: "Systems Engineer", blurb: "Requirements, integration and system design.", icon: "layers", vertical: "tech", status: "intake-only" },
+    { slug: "network-engineer", label: "Network Engineer", blurb: "Networks, routing and connectivity.", icon: "globe", vertical: "tech", status: "intake-only" },
+    { slug: "embedded-engineer", label: "Embedded Engineer", blurb: "Firmware, microcontrollers and IoT devices.", icon: "cpu", vertical: "tech", status: "intake-only" },
+    { slug: "robotics-engineer", label: "Robotics Engineer", blurb: "Robots, automation and control systems.", icon: "gear", vertical: "tech", status: "intake-only" },
+    { slug: "cloud-architect", label: "Cloud Architect", blurb: "Cloud infrastructure, architecture and migration.", icon: "cloud", vertical: "tech", status: "intake-only" },
+    { slug: "cybersecurity-analyst", label: "Cybersecurity Analyst", blurb: "Security monitoring, audits and hardening.", icon: "shield", vertical: "tech", status: "intake-only" },
+    // Freelance — intake-only for now (early-access intake engine; open
+    // CONTRACT posts are listed type-scoped, not category-scoped). Design,
+    // product, project and ops roles live here, not in Tech: freelance is
+    // the Upwork-style contract vertical, Tech is the LinkedIn-style
+    // employment vertical.
+    { slug: "ui-ux-designer", label: "UI/UX Designer", blurb: "Interfaces, flows and user research.", icon: "pen", vertical: "freelance", status: "intake-only" },
+    { slug: "product-designer", label: "Product Designer", blurb: "End-to-end product and experience design.", icon: "pen", vertical: "freelance", status: "intake-only" },
+    { slug: "product-manager", label: "Product Manager", blurb: "Roadmaps, requirements and delivery.", icon: "layers", vertical: "freelance", status: "intake-only" },
+    { slug: "project-manager", label: "Project Manager", blurb: "Plans, coordination and delivery.", icon: "briefcase", vertical: "freelance", status: "intake-only" },
+    { slug: "business-analyst", label: "Business Analyst", blurb: "Requirements, analysis and stakeholder work.", icon: "chart", vertical: "freelance", status: "intake-only" },
+    { slug: "operations-manager", label: "Operations Manager", blurb: "Day-to-day operations and process improvement.", icon: "gear", vertical: "freelance", status: "intake-only" },
+    { slug: "qa-engineer", label: "QA Engineer", blurb: "Testing, automation and quality assurance.", icon: "check", vertical: "freelance", status: "intake-only" },
+    { slug: "devops-engineer", label: "DevOps Engineer", blurb: "CI/CD, cloud and infrastructure.", icon: "cloud", vertical: "freelance", status: "intake-only" },
   ] as Category[],
 };
 
@@ -92,6 +127,30 @@ export function categoryLabel(slug: string): string {
 }
 export function categoryBySlug(slug: string): Category | undefined {
   return config.categories.find((c) => c.slug === slug);
+}
+
+// ─── Phase E: vertical-scoped category access ───────────────────────────────
+// Public browse/search/dropdown surfaces render ONLY live categories of the
+// active vertical. Intake-only categories appear ONLY in intake-form tag
+// pickers (see intakeCategoriesForVertical).
+export function verticalForCategory(slug: string): Vertical | null {
+  return categoryBySlug(slug)?.vertical ?? null;
+}
+export function isLiveCategory(slug: string): boolean {
+  return categoryBySlug(slug)?.status === "live";
+}
+export function liveCategoriesForVertical(vertical: Vertical): Category[] {
+  return config.categories.filter((c) => c.vertical === vertical && c.status === "live");
+}
+export function intakeCategoriesForVertical(vertical: Vertical): Category[] {
+  return config.categories.filter((c) => c.vertical === vertical && c.status === "intake-only");
+}
+export function allCategoriesForVertical(vertical: Vertical): Category[] {
+  return config.categories.filter((c) => c.vertical === vertical);
+}
+/** Live categories of a vertical — the browse/search/dropdown set. */
+export function liveCategories(vertical: Vertical): Category[] {
+  return config.categories.filter((c) => c.vertical === vertical && c.status === "live");
 }
 
 // ─── Open talent categories (Phase A fix, Nov 29) ───────────────────────────
@@ -118,17 +177,31 @@ export function mergeTalentCategories(checked: string[], customRaw: string): str
   }
   return merged;
 }
-// Filter options for /talent: every built-in category (config order) plus
-// each custom role actually used by a profile, once, sorted by label.
-export function talentCategoryOptions(profiles: { categories: string[] }[]): { slug: string; label: string }[] {
+// Filter options for /talent and /jobs: ONLY live categories of the given
+// vertical (public surfaces never show intake-only categories), plus each
+// custom role actually used by a profile, once, sorted by label. With no
+// vertical given, all live categories across verticals (used by admin /
+// owner contexts, never by a public vertical page).
+export function talentCategoryOptions(
+  profiles: { categories: string[] }[],
+  vertical?: Vertical,
+): { slug: string; label: string }[] {
   const seen = new Set<string>();
   const out: { slug: string; label: string }[] = [];
   for (const c of config.categories) {
+    if (c.status !== "live") continue;
+    if (vertical && c.vertical !== vertical) continue;
     seen.add(c.slug);
     out.push({ slug: c.slug, label: c.label });
   }
   const custom = new Set<string>();
-  for (const p of profiles) for (const s of p.categories) if (!seen.has(s)) custom.add(s);
+  // Truly custom roles only: a built-in slug from ANOTHER vertical is not
+  // a custom role and must never leak into this vertical's dropdown.
+  for (const p of profiles) {
+    for (const s of p.categories) {
+      if (!seen.has(s) && !config.categories.some((x) => x.slug === s)) custom.add(s);
+    }
+  }
   for (const s of [...custom].sort((a, b) => categoryLabel(a).localeCompare(categoryLabel(b)))) {
     out.push({ slug: s, label: categoryLabel(s) });
   }

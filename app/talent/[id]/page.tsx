@@ -7,6 +7,7 @@ import { categoryLabel } from "@/lib/config";
 import { sendInvitationAction } from "@/app/actions";
 import { AvailabilityBadge, Stars } from "@/components/ui";
 import { proRating } from "@/lib/store";
+import { isTestUserId } from "@/lib/verticals";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const { id } = await params;
@@ -14,7 +15,9 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   // profile before any session exists, so it must re-hydrate first.
   await adapter.ensureReady();
   const p = talentProfileById(id);
-  const user = p ? findUser(p.userId) : undefined;
+  // Phase E scrub: a test-account profile never leaks a name into metadata.
+  if (!p || isTestUserId(db(), p.userId)) return { title: "Talent profile" };
+  const user = findUser(p.userId);
   return { title: user ? `${user.name} — Localent talent` : "Talent profile" };
 }
 
@@ -37,6 +40,11 @@ export default async function TalentProfilePage({
   if (!p) notFound();
   const user = findUser(p.userId);
   const me = await getSessionUser();
+  // Phase E scrub: a test-account profile is invisible to the public — the
+  // owner and admins still see it.
+  if (isTestUserId(db(), p.userId) && !(me && (me.role === "ADMIN" || me.id === p.userId))) {
+    notFound();
+  }
   const canSeeResume = !!me && (me.id === p.userId || me.role === "ADMIN");
   const rating = proRating(p.userId);
   // Phase D: an employer (CUSTOMER) with an OPEN JOB/CONTRACT post can

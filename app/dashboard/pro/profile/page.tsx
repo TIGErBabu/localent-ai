@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireRole } from "@/lib/session";
 import { profileByUserId, proRating } from "@/lib/store";
-import { config } from "@/lib/config";
+import { allCategoriesForVertical, config } from "@/lib/config";
 import { TierBadge, Stars } from "@/components/ui";
 import { ProNav } from "@/components/DashNav";
 import { updateProfileAction, submitVerificationAction } from "@/app/actions";
@@ -28,10 +28,14 @@ export default async function ProProfilePage({ searchParams }: { searchParams: P
         <div><label className="label" htmlFor="bio">Bio</label><textarea id="bio" name="bio" rows={4} className="input" defaultValue={p.bio ?? ""} /></div>
         <fieldset>
           <legend className="label">Skills</legend>
+          <p className="mb-2 text-xs text-slate-500">Live trades first; early-access trades are intake tags — pick them and you will be matched first when that trade goes live.</p>
           <div className="flex flex-wrap gap-2">
-            {config.categories.map((c) => (
+            {allCategoriesForVertical("local").map((c) => (
               <label key={c.slug} className="flex items-center gap-2 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium">
                 <input type="checkbox" name="skills" value={c.slug} defaultChecked={p.skillsArray.includes(c.slug)} className="h-4 w-4 accent-[#1E3A8A]" /> {c.label}
+                {c.status === "intake-only" && (
+                  <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">Early access</span>
+                )}
               </label>
             ))}
           </div>

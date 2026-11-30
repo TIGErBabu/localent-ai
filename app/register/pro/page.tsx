@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { registerProAction } from "@/app/actions";
-import { config } from "@/lib/config";
+import { config, liveCategories } from "@/lib/config";
 
 export const metadata: Metadata = { title: "Join as a pro" };
 
@@ -61,16 +61,15 @@ export default async function RegisterProPage({
           <div>
             <label className="label" htmlFor="pro-category">Main trade</label>
             <select id="pro-category" name="category" required defaultValue="handyman" className="input">
-              {config.categories.map((c) => (
+              {liveCategories("local").map((c) => (
                 <option key={c.slug} value={c.slug}>
                   {c.label}
-                  {c.launch ? "" : " — launching soon"}
                 </option>
               ))}
             </select>
             <p className="mt-1 text-xs text-slate-400">
-              Plumbing, electrical and handyman are live in Gainesville. Other trades launch soon — join now to
-              be first in line. You can add more skills from your profile later.
+              Plumbing, electrical, handyman, moving and cleaning are live in Gainesville. Other
+              trades are in early access — you can add them from your profile once you join.
             </p>
           </div>
           <div>

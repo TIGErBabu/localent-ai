@@ -78,9 +78,22 @@
 //     source-order guard pinning forceRefresh() before findJob() inside
 //     requestCompletionAction.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { PrismaDataAdapter } from "../lib/prisma-adapter";
-import { categoryLabel, defaultRiskLevelForCategory, resolveRiskLevelForPost, talentCategoryOptions } from "../lib/config";
+import {
+  allCategoriesForVertical,
+  categoryLabel,
+  config,
+  defaultRiskLevelForCategory,
+  intakeCategoriesForVertical,
+  isLiveCategory,
+  liveCategoriesForVertical,
+  resolveRiskLevelForPost,
+  talentCategoryOptions,
+  TEST_ACCOUNT_EMAILS,
+  TEST_ACCOUNT_IDS,
+  verticalForCategory,
+} from "../lib/config";
 import { computeSplit, milestoneShare, normalizeSearchText, splitAcrossMilestones } from "../lib/utils";
 import { buildSeed } from "../lib/seed";
 import {
@@ -130,6 +143,23 @@ import {
   validateEvidenceFile,
 } from "../lib/storage";
 import { resolvePayoutDestination } from "../lib/adapters";
+import {
+  isTestUserId,
+  publicProRating,
+  searchJobsInVertical,
+  testUserIds,
+  VERTICAL_JOB_TYPES,
+  VERTICALS,
+  verticalCounts,
+  verticalForJobType,
+  verticalForRoute,
+  visibleCompanyProfiles,
+  visibleDirectoryListings,
+  visibleJobs,
+  visiblePackages,
+  visiblePendingClaimListingIds,
+  visibleTalentProfiles,
+} from "../lib/verticals";
 import type { JobPost, StoreData } from "../lib/types";
 
 // The adapter refuses to hydrate without a DATABASE_URL; the fake factory
@@ -1072,6 +1102,7 @@ async function main() {
   await evidenceTests();
   await completionRequestTests();
   payoutDestinationTests();
+  phaseEVerticalTests();
   if (failures > 0) {
     console.error(`\n${failures} check(s) FAILED`);
     process.exit(1);
@@ -2102,6 +2133,275 @@ function payoutDestinationTests() {
   check("source guard: demo seed gives both demo talents a payout row (onboarding exercisable in demo)",
     seedSrc.includes('userId: "u-talent-dev"') && seedSrc.includes('userId: "u-talent-data"') &&
     seedSrc.includes('id: "po-dev"') && seedSrc.includes('id: "po-data"'));
+}
+
+// ─── Part 14: Phase E — three verticals + polish + data scrub ───────────────
+// Guards: (a) the canonical CATEGORY_CONFIG — no duplicate slugs/labels,
+// the UX/UI dedupe is a single ui-ux-designer, every category has exactly
+// one vertical and a live/intake-only status; (b) public surfaces render
+// only live categories of the active vertical; (c) store-level search
+// isolation — a query scoped to one vertical returns zero cross-vertical
+// rows (enforced by post type); (d) the test-account gate — test-owned
+// content is excluded from every public slice, present for admin/owner,
+// and never deleted; (e) the switcher route map; (f) no coming-soon
+// language anywhere in app/components source.
+function phaseEVerticalTests() {
+  console.log("Part 14: Phase E — three verticals + polish + data scrub:");
+
+  // ── (a) Config uniqueness + shape ──────────────────────────────────────
+  const slugs = config.categories.map((c) => c.slug);
+  check("config: no duplicate slugs", new Set(slugs).size === slugs.length);
+  const labels = config.categories.map((c) => c.label.toLowerCase());
+  check("config: no duplicate labels (case-insensitive)", new Set(labels).size === labels.length);
+  check("config: UX/UI dedupe is exactly one ui-ux-designer labelled UI/UX Designer",
+    config.categories.filter((c) => c.slug === "ui-ux-designer").length === 1 &&
+    config.categories.find((c) => c.slug === "ui-ux-designer")?.label === "UI/UX Designer");
+  check("config: no leftover designer slug or UX / UI Designer label",
+    !config.categories.some((c) => c.slug === "designer" || c.label === "UX / UI Designer"));
+  check("config: every category has one valid vertical and a live/intake-only status",
+    config.categories.every((c) =>
+      (c.vertical === "local" || c.vertical === "freelance" || c.vertical === "tech") &&
+      (c.status === "live" || c.status === "intake-only") &&
+      typeof c.icon === "string" && c.icon.length > 0));
+  check("config: 36 categories (37 pre-dedupe minus the collapsed duplicate)",
+    config.categories.length === 36);
+  check("config: live locals are the five with live supply",
+    JSON.stringify(liveCategoriesForVertical("local").map((c) => c.slug)) ===
+    JSON.stringify(["plumbing", "electrical", "handyman", "moving", "cleaning"]));
+  check("config: live tech is software-developer + data-analyst",
+    JSON.stringify(liveCategoriesForVertical("tech").map((c) => c.slug)) ===
+    JSON.stringify(["software-developer", "data-analyst"]));
+  check("config: freelance has no live categories yet (intake engine)",
+    liveCategoriesForVertical("freelance").length === 0 &&
+    intakeCategoriesForVertical("freelance").length === 8);
+  check("config: verticalForCategory pins plumbing→local, software-developer→tech, ui-ux-designer→freelance",
+    verticalForCategory("plumbing") === "local" &&
+    verticalForCategory("software-developer") === "tech" &&
+    verticalForCategory("ui-ux-designer") === "freelance" &&
+    verticalForCategory("no-such-slug") === null);
+  check("config: isLiveCategory agrees with status",
+    isLiveCategory("plumbing") === true && isLiveCategory("carpentry") === false &&
+    isLiveCategory("ai-engineer") === false && isLiveCategory("data-analyst") === true);
+  check("config: allCategoriesForVertical covers every category exactly once",
+    ["local", "freelance", "tech"].every((v) => allCategoriesForVertical(v as "local").length > 0) &&
+    allCategoriesForVertical("local").length + allCategoriesForVertical("freelance").length + allCategoriesForVertical("tech").length === 36);
+
+  // ── (b) Public dropdowns render only live categories of the vertical ──
+  const seed = buildSeed();
+  const techOpts = talentCategoryOptions(seed.talentProfiles, "tech").map((c) => c.slug);
+  check("dropdown: tech options are live tech categories + the custom prompt-engineer role only",
+    techOpts.includes("software-developer") && techOpts.includes("data-analyst") &&
+    techOpts.includes("prompt-engineer") &&
+    !techOpts.includes("plumbing") && !techOpts.includes("ui-ux-designer") &&
+    !techOpts.includes("ai-engineer") && !techOpts.includes("carpentry"));
+  const localOpts = talentCategoryOptions(seed.talentProfiles, "local").map((c) => c.slug);
+  check("dropdown: local options are live local categories only (no intake-only, no tech)",
+    localOpts.includes("plumbing") && localOpts.includes("cleaning") &&
+    !localOpts.includes("carpentry") && !localOpts.includes("software-developer"));
+  const unscopedOpts = talentCategoryOptions(seed.talentProfiles).map((c) => c.slug);
+  check("dropdown: unscoped options still never include an intake-only category",
+    !unscopedOpts.includes("ai-engineer") && !unscopedOpts.includes("ui-ux-designer") &&
+    !unscopedOpts.includes("carpentry") && unscopedOpts.includes("plumbing"));
+
+  // ── (c) Store-level search isolation (seed store) ──────────────────────
+  const techPlumber = searchJobsInVertical(seed, "tech", { q: "plumber" });
+  check("isolation: search 'plumber' in /tech returns 0 results", techPlumber.length === 0);
+  const localPlumber = searchJobsInVertical(seed, "local", { q: "plumber" });
+  check("isolation: search 'plumber' in /local returns results, all GIG",
+    localPlumber.length >= 1 && localPlumber.every((j) => j.type === "GIG"));
+  const techDev = searchJobsInVertical(seed, "tech", { q: "developer" });
+  check("isolation: search 'developer' in /tech returns the JOB post only",
+    techDev.length === 1 && techDev[0].id === "job-dev-hire" && techDev[0].type === "JOB");
+  const freelanceDev = searchJobsInVertical(seed, "freelance", { q: "developer" });
+  check("isolation: search 'developer' in /freelance returns the CONTRACT post only",
+    freelanceDev.length === 1 && freelanceDev[0].id === "job-contract-dev" && freelanceDev[0].type === "CONTRACT");
+  const techPlumbingCat = searchJobsInVertical(seed, "tech", { category: "plumbing" });
+  check("isolation: category=plumbing in /tech returns 0 (no JOB posts in that category)",
+    techPlumbingCat.length === 0);
+  const localPlumbingCat = searchJobsInVertical(seed, "local", { category: "plumbing" });
+  check("isolation: category=plumbing in /local returns the plumbing gigs",
+    localPlumbingCat.length >= 1 && localPlumbingCat.every((j) => j.category === "plumbing" && j.type === "GIG"));
+  check("isolation: every tech result is a JOB, every freelance result a CONTRACT, every local result a GIG",
+    searchJobsInVertical(seed, "tech", {}).every((j) => j.type === "JOB") &&
+    searchJobsInVertical(seed, "freelance", {}).every((j) => j.type === "CONTRACT") &&
+    searchJobsInVertical(seed, "local", {}).every((j) => j.type === "GIG"));
+  check("isolation: gateway counts on the seed are local 5 gigs / freelance 1 / tech 1, 6 pros, 2 tech talent",
+    (() => {
+      const c = verticalCounts(seed, null);
+      return c.local.openPosts === 5 && c.freelance.openPosts === 1 && c.tech.openPosts === 1 &&
+        c.local.pros === 6 && c.tech.talent === 2;
+    })());
+  // Talent search is vertical-pinned too.
+  check("isolation: talent search in /tech finds the dev talent, never a plumber",
+    searchTalent(seed, { vertical: "tech", q: "plumber" }).length === 0 &&
+    searchTalent(seed, { vertical: "tech", availability: "all" }).length === 2);
+  check("isolation: talent search in /local finds no tech-only profiles",
+    searchTalent(seed, { vertical: "local", availability: "all" }).length === 0);
+  check("isolation: legacy group=tech still maps to the tech vertical in talent search",
+    searchTalent(seed, { group: "tech", availability: "all" }).length === 2 &&
+    searchTalent(seed, { group: "home", availability: "all" }).length === 0);
+
+  // ── (d) Test-account gate (synthetic store with the four test ids) ─────
+  const gated = buildSeed();
+  const admin = gated.users.find((u) => u.role === "ADMIN")!;
+  const testCustomer = { id: "9fc9306e-246a-493a-97d5-0813daa8247c", email: "smoke4.test@localent.dev", passwordHash: "h", role: "CUSTOMER" as const, name: "Smoke Customer", phoneNumber: null, phoneVerified: false, createdAt: "2026-11-29T10:00:00.000Z" };
+  const testPro = { id: "d5bb9e4a-61a6-44de-8aec-8cd10c0ccc60", email: "smokepro.test@localent.dev", passwordHash: "h", role: "PRO" as const, name: "Smoke Pro", phoneNumber: null, phoneVerified: false, createdAt: "2026-11-29T10:00:00.000Z" };
+  const testTalent = { id: "635f2a97-e431-4534-b62e-e78a3b8598b8", email: "test-talent@localent.dev", passwordHash: "h", role: "TALENT" as const, name: "Smoke Talent", phoneNumber: null, phoneVerified: false, createdAt: "2026-11-29T10:00:00.000Z" };
+  const testSpark = { id: "sparktest-id", email: "sparktest@localent.dev", passwordHash: "h", role: "PRO" as const, name: "Spark Test", phoneNumber: null, phoneVerified: false, createdAt: "2026-11-29T10:00:00.000Z" };
+  gated.users.push(testCustomer, testPro, testTalent, testSpark);
+  const leak = gated.jobPosts.find((j) => j.id === "job-leak")!;
+  const testGig: JobPost = { ...leak, id: "job-test-gig", customerId: testCustomer.id, title: "Test gig — smoke", createdAt: "2026-11-29T11:00:00.000Z" };
+  const devHire = gated.jobPosts.find((j) => j.id === "job-dev-hire")!;
+  const testJob: JobPost = { ...devHire, id: "job-test-job", customerId: testCustomer.id, title: "Test job — smoke", createdAt: "2026-11-29T11:00:00.000Z" };
+  gated.jobPosts.push(testGig, testJob);
+  const tpDev = gated.talentProfiles.find((p) => p.id === "tp-dev")!;
+  gated.talentProfiles.push({ ...tpDev, id: "tp-test", userId: testTalent.id, headline: "Test talent", createdAt: "2026-11-29T11:00:00.000Z" });
+  const cpFlow = gated.companyProfiles.find((p) => p.id === "cp-flowright")!;
+  gated.companyProfiles.push({ ...cpFlow, id: "cp-test", userId: testPro.id, businessName: "Smoke Test Plumbing", slug: "smoke-test-plumbing", createdAt: "2026-11-29T11:00:00.000Z" });
+  const pkg = gated.servicePackages.find((p) => p.id === "pkg-drain-99")!;
+  gated.servicePackages.push({ ...pkg, id: "pkg-test", ownerId: testPro.id, title: "Test package — smoke", createdAt: "2026-11-29T11:00:00.000Z" });
+  // A 1-star review BY a test customer on a demo pro must not move the public number.
+  gated.reviews.push({ id: "rev-test", jobId: "job-leak", customerId: testCustomer.id, proId: "u-pro-flowright", ratingValue: 1, reviewText: "test", createdAt: "2026-11-29T11:00:00.000Z" });
+  // The real pending test claim on J.W. Freeman Plumbing (listing id from prod).
+  gated.directoryListings.push({ id: "9f3ff25f-b8f3-442e-8a15-36b0b43ca553", businessName: "J.W. Freeman Plumbing", slug: "jw-freeman-plumbing", category: "plumbing", phone: null, address: null, area: null, city: "Gainesville", state: "FL", website: null, source: "seed", sourceUrl: null, locationLat: null, locationLng: null, claimed: false, claimStatus: "PENDING", claimedByUserId: null, claimedAt: null, createdAt: "2026-11-29T11:00:00.000Z" });
+  gated.directoryClaims.push(
+    { id: "claim-test", listingId: "9f3ff25f-b8f3-442e-8a15-36b0b43ca553", userId: testCustomer.id, note: "Test claim - Honey verification", status: "PENDING", createdAt: "2026-11-29T11:00:00.000Z", reviewedAt: null, reviewedByAdminId: null },
+    { id: "claim-real", listingId: "dl-demo-plumbing", userId: "u-cust-maya", note: null, status: "PENDING", createdAt: "2026-11-29T11:00:00.000Z", reviewedAt: null, reviewedByAdminId: null },
+  );
+
+  check("gate: TEST_ACCOUNT_EMAILS holds all four smoke-test emails",
+    TEST_ACCOUNT_EMAILS.has("smoke4.test@localent.dev") && TEST_ACCOUNT_EMAILS.has("smokepro.test@localent.dev") &&
+    TEST_ACCOUNT_EMAILS.has("test-talent@localent.dev") && TEST_ACCOUNT_EMAILS.has("sparktest@localent.dev"));
+  check("gate: testUserIds resolves the four accounts by id AND by email (sparktest has no recorded id)",
+    (() => {
+      const ids = testUserIds(gated);
+      return ids.has(testCustomer.id) && ids.has(testPro.id) && ids.has(testTalent.id) && ids.has("sparktest-id") &&
+        ids.size >= 4;
+    })());
+  check("gate: isTestUserId is true for a test id, false for a demo id",
+    isTestUserId(gated, testCustomer.id) === true && isTestUserId(gated, "u-cust-maya") === false);
+  check("gate: signed-out job list excludes both test posts",
+    !visibleJobs(gated, null).some((j) => j.id === "job-test-gig" || j.id === "job-test-job") &&
+    visibleJobs(gated, null).length === gated.jobPosts.length - 2);
+  check("gate: admin still sees every job, including test posts",
+    visibleJobs(gated, admin).length === gated.jobPosts.length);
+  check("gate: the test customer sees their own posts in the list (owner view)",
+    visibleJobs(gated, testCustomer).some((j) => j.id === "job-test-gig") &&
+    visibleJobs(gated, testCustomer).some((j) => j.id === "job-test-job"));
+  check("gate: signed-out talent list excludes the test profile; admin and owner see it",
+    !visibleTalentProfiles(gated, null).some((p) => p.id === "tp-test") &&
+    visibleTalentProfiles(gated, admin).some((p) => p.id === "tp-test") &&
+    visibleTalentProfiles(gated, testTalent).some((p) => p.id === "tp-test"));
+  check("gate: signed-out pro list excludes the test storefront; admin sees it",
+    !visibleCompanyProfiles(gated, null).some((p) => p.id === "cp-test") &&
+    visibleCompanyProfiles(gated, admin).some((p) => p.id === "cp-test"));
+  check("gate: signed-out package list excludes the test package; admin sees it",
+    !visiblePackages(gated, null).some((p) => p.id === "pkg-test") &&
+    visiblePackages(gated, admin).some((p) => p.id === "pkg-test"));
+  check("gate: public rating of a demo pro ignores the test customer's 1-star review",
+    (() => {
+      const r = publicProRating(gated, "u-pro-flowright");
+      return r.avg === 5 && r.count === 1;
+    })());
+  check("gate: public rating of a test pro is zero (never a public number)",
+    (() => {
+      const r = publicProRating(gated, testPro.id);
+      return r.avg === 0 && r.count === 0;
+    })());
+  check("gate: the test claim's listing stays public, but its pending badge is hidden publicly",
+    visibleDirectoryListings(gated, null).some((l) => l.id === "9f3ff25f-b8f3-442e-8a15-36b0b43ca553") &&
+    !visiblePendingClaimListingIds(gated, null).has("9f3ff25f-b8f3-442e-8a15-36b0b43ca553"));
+  check("gate: a real pending claim still shows its badge publicly; admin sees both",
+    visiblePendingClaimListingIds(gated, null).has("dl-demo-plumbing") &&
+    visiblePendingClaimListingIds(gated, admin).has("9f3ff25f-b8f3-442e-8a15-36b0b43ca553") &&
+    visiblePendingClaimListingIds(gated, admin).has("dl-demo-plumbing"));
+  check("gate: signed-out vertical search excludes test posts; the owner finds their own",
+    searchJobsInVertical(gated, "local", { q: "smoke" }).length === 0 &&
+    searchJobsInVertical(gated, "tech", { q: "smoke" }).length === 0 &&
+    searchJobsInVertical(gated, "local", { q: "smoke", viewer: testCustomer }).length === 1 &&
+    searchJobsInVertical(gated, "tech", { q: "smoke", viewer: testCustomer }).length === 1);
+  check("gate: gated counts exclude test posts (local 5 / tech 1, unchanged by the test rows)",
+    (() => {
+      const c = verticalCounts(gated, null);
+      return c.local.openPosts === 5 && c.tech.openPosts === 1 && c.freelance.openPosts === 1;
+    })());
+  check("gate: nothing is deleted — the gated store still holds the test rows for the admin/audit trail",
+    gated.users.some((u) => u.email === "smoke4.test@localent.dev") &&
+    gated.jobPosts.some((j) => j.id === "job-test-gig") &&
+    gated.directoryClaims.some((c) => c.note === "Test claim - Honey verification"));
+
+  // ── (e) Switcher scoping ────────────────────────────────────────────────
+  const route = (path: string, query?: Record<string, string>) =>
+    verticalForRoute(path, query ? new URLSearchParams(query) : undefined);
+  check("switcher: gateway has no active vertical; landings map to their own",
+    route("/") === null && route("/local") === "local" && route("/freelance") === "freelance" && route("/tech") === "tech");
+  check("switcher: /directory + /packages + /pros render in Local",
+    route("/directory") === "local" && route("/packages") === "local" &&
+    route("/packages/pkg-drain-99") === "local" && route("/pros/flowright-plumbing") === "local");
+  check("switcher: /talent is Tech; ?vertical=freelance switches it",
+    route("/talent") === "tech" && route("/talent", { vertical: "freelance" }) === "freelance" &&
+    route("/talent", { vertical: "local" }) === "local");
+  check("switcher: /jobs home is Local; ?type=JOB → Tech, ?type=CONTRACT → Freelance",
+    route("/jobs") === "local" && route("/jobs", { type: "GIG" }) === "local" &&
+    route("/jobs", { type: "JOB" }) === "tech" && route("/jobs", { type: "CONTRACT" }) === "freelance");
+  check("switcher: detail pages keep their vertical via ?v=, services pages via their category",
+    route("/jobs/job-dev-hire", { v: "tech" }) === "tech" &&
+    route("/jobs/job-contract-dev", { v: "freelance" }) === "freelance" &&
+    route("/services/plumbing") === "local" && route("/services/software-developer") === "tech" &&
+    route("/services/ui-ux-designer") === "freelance");
+  check("switcher: admin, dashboards, auth and legal pages have no active vertical",
+    route("/admin") === null && route("/admin/jobs") === null && route("/dashboard/pro") === null &&
+    route("/dashboard/talent") === null && route("/login") === null && route("/terms") === null);
+  check("switcher: registration renders in its vertical's chrome",
+    route("/register/talent") === "tech" && route("/register/pro") === "local" &&
+    route("/register/customer") === "local");
+  check("switcher: three verticals, distinct routes, GIG/CONTRACT/JOB type mapping",
+    VERTICALS.length === 3 &&
+    VERTICALS.map((v) => v.route).join(",") === "/local,/freelance,/tech" &&
+    JSON.stringify(VERTICAL_JOB_TYPES.local) === JSON.stringify(["GIG"]) &&
+    JSON.stringify(VERTICAL_JOB_TYPES.freelance) === JSON.stringify(["CONTRACT"]) &&
+    JSON.stringify(VERTICAL_JOB_TYPES.tech) === JSON.stringify(["JOB"]) &&
+    verticalForJobType("GIG") === "local" && verticalForJobType("CONTRACT") === "freelance" &&
+    verticalForJobType("JOB") === "tech");
+
+  // ── (f) No coming-soon language in public source ────────────────────────
+  const banned = /coming soon|launching soon/i;
+  const publicFiles: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir)) {
+      const full = `${dir}/${entry}`;
+      if (statSync(full).isDirectory()) walk(full);
+      else if (/\.(tsx?|css)$/.test(entry)) publicFiles.push(full);
+    }
+  };
+  walk(new URL("../app", import.meta.url).pathname);
+  walk(new URL("../components", import.meta.url).pathname);
+  const offenders = publicFiles.filter((f) => banned.test(readFileSync(f, "utf8")));
+  check(`source guard: no coming-soon/launching-soon language in app/ + components/ (${publicFiles.length} files scanned)`,
+    offenders.length === 0, offenders.join(", "));
+  check("source guard: lib/config.ts and lib/verticals.ts carry no coming-soon language",
+    !banned.test(readFileSync(new URL("../lib/config.ts", import.meta.url), "utf8")) &&
+    !banned.test(readFileSync(new URL("../lib/verticals.ts", import.meta.url), "utf8")));
+  const headerSrc = readFileSync(new URL("../components/Header.tsx", import.meta.url), "utf8");
+  check("source guard: header renders the persistent switcher and no legacy category links",
+    headerSrc.includes("VerticalNav") && !headerSrc.includes("/services/plumbing") &&
+    !headerSrc.includes("/services/electrical"));
+  const gatewaySrc = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
+  check("source guard: gateway renders the three vertical cards and no category dump",
+    gatewaySrc.includes("VERTICALS") && !gatewaySrc.includes("config.categories.map"));
+  const techSrc = readFileSync(new URL("../app/tech/page.tsx", import.meta.url), "utf8");
+  check("source guard: /tech hero CTA wires to talent registration with priority source",
+    techSrc.includes("/register/talent?source=tech-priority") &&
+    techSrc.includes("Upload Resume for Priority Matching") &&
+    techSrc.includes("/dashboard/customer/jobs/new?type=JOB"));
+  const freelanceSrc = readFileSync(new URL("../app/freelance/page.tsx", import.meta.url), "utf8");
+  check("source guard: /freelance hero CTAs wire to founding registration + CONTRACT post form",
+    freelanceSrc.includes("/register/talent?source=freelance-founding") &&
+    freelanceSrc.includes("Join as a Founding Freelancer") &&
+    freelanceSrc.includes("/dashboard/customer/jobs/new?type=CONTRACT"));
+  const pillSrc = readFileSync(new URL("../components/PillSearch.tsx", import.meta.url), "utf8");
+  check("source guard: pill search submits with the vertical's fixed type param",
+    pillSrc.includes("meta.searchParams") && pillSrc.includes('name="q"') && pillSrc.includes('name="scope"'));
 }
 
 void main();

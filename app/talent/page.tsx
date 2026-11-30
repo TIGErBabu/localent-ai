@@ -1,9 +1,11 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { adapter, db, findUser } from "@/lib/store";
+import { getSessionUser } from "@/lib/session";
 import { categoryLabel, config, talentCategoryOptions } from "@/lib/config";
 import { parseScope, scopeLabel, SEARCH_SCOPES } from "@/lib/utils";
 import { searchTalent, type TalentSort } from "@/lib/phase-d";
+import { isVertical, VERTICAL_META, visibleTalentProfiles, type Vertical } from "@/lib/verticals";
 import { AvailabilityBadge, Empty, Stars } from "@/components/ui";
 
 export const metadata: Metadata = {
@@ -20,7 +22,7 @@ const SORT_OPTIONS: { value: TalentSort; label: string }[] = [
 export default async function TalentSearchPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; category?: string; group?: string; scope?: string; minYears?: string; availability?: string; sort?: string }>;
+  searchParams: Promise<{ q?: string; category?: string; group?: string; vertical?: string; scope?: string; minYears?: string; availability?: string; sort?: string }>;
 }) {
   const sp = await searchParams;
   // Freshness gate: this page is public (no session), so unlike every other
@@ -31,9 +33,20 @@ export default async function TalentSearchPage({
   // Re-hydrate past the TTL before trusting db() — the same pattern the
   // jobs pages got in ea0c6f6. For the in-memory adapter this is a no-op.
   await adapter.ensureReady();
+  const store = db();
+  const viewer = await getSessionUser();
   const q = (sp.q ?? "").trim();
   const category = (sp.category ?? "").trim();
+  // Phase E: /talent is the Tech home; ?vertical= switches verticals
+  // (freelance/local talent). Legacy ?group= maps onto it.
   const group = (sp.group ?? "").trim();
+  const vertical: Vertical = isVertical(sp.vertical)
+    ? sp.vertical
+    : group === "freelance"
+      ? "freelance"
+      : group === "home" || group === "general"
+        ? "local"
+        : "tech";
   const scope = parseScope(sp.scope);
   const minYears = Math.max(0, Number(sp.minYears ?? 0) || 0);
   // Phase D: the employer search defaults to AVAILABLE talent only.
@@ -42,14 +55,18 @@ export default async function TalentSearchPage({
   const sort: TalentSort = sp.sort === "completed" || sp.sort === "newest" ? sp.sort : "rating";
   // Normalize so "AI Engineer", "ai-engineer" and "ai engineer" all match —
   // free-text skills, headline and custom categories are searched this way.
-  const results = searchTalent(db(), { q, category, group, scope, minYears, availability, sort });
+  // The store passed in is the GATED slice: test-account profiles never
+  // reach a public search.
+  const gatedStore = { ...store, talentProfiles: visibleTalentProfiles(store, viewer) };
+  const results = searchTalent(gatedStore, { q, category, vertical, scope, minYears, availability, sort });
 
-  const hasFilters = Boolean(q || category || group || scope !== "gainesville" || minYears || availability === "all" || sort !== "rating");
-  const groupLink = (g: string, label: string) => (
+  const hasFilters = Boolean(q || category || scope !== "gainesville" || minYears || availability === "all" || sort !== "rating");
+  const verticalLink = (v: Vertical, label: string) => (
     <Link
-      key={g || "all"}
-      href={g ? `/talent?group=${g}` : "/talent"}
-      className={`whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold ${group === g ? "bg-trust text-white" : "border border-slate-300 bg-white text-slate-600 hover:border-trust hover:text-trust"}`}
+      key={v}
+      href={v === "tech" ? "/talent" : `/talent?vertical=${v}`}
+      aria-current={vertical === v ? "page" : undefined}
+      className={`whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold ${vertical === v ? "bg-trust text-white" : "border border-slate-300 bg-white text-slate-600 hover:border-trust hover:text-trust"}`}
     >
       {label}
     </Link>
@@ -58,22 +75,28 @@ export default async function TalentSearchPage({
   return (
     <div className="space-y-8">
       <section>
-        <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">Find local talent</h1>
+        <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">Find {VERTICAL_META[vertical].shortLabel === "Tech" ? "tech talent" : VERTICAL_META[vertical].shortLabel === "Freelance" ? "freelancers" : "local talent"}</h1>
         <p className="mt-1 text-slate-500">
-          Software developers, data analysts, engineers, tradespeople and local helpers in {config.metro} —
-          and further afield when you widen the search. Search shows available talent by default.
+          {vertical === "tech" && (
+            <>Software developers, data analysts, engineers and AI talent in {config.metro} — and further afield when you widen the search. Search shows available talent by default.</>
+          )}
+          {vertical === "freelance" && (
+            <>Founding freelancers — designers, product and project people, QA and DevOps — joining Localent Freelance in early access. Search shows available talent by default.</>
+          )}
+          {vertical === "local" && (
+            <>Tradespeople and local helpers in {config.metro} — and further afield when you widen the search. Search shows available talent by default.</>
+          )}
         </p>
       </section>
 
-      <nav className="flex gap-2 overflow-x-auto pb-1" aria-label="Browse by group">
-        {groupLink("", "All talent")}
-        {groupLink("tech", "Software & tech")}
-        {groupLink("home", "Home services")}
-        {groupLink("general", "General work")}
+      <nav className="flex gap-2 overflow-x-auto pb-1" aria-label="Browse by vertical">
+        {verticalLink("tech", "Tech talent")}
+        {verticalLink("freelance", "Freelancers")}
+        {verticalLink("local", "Local talent")}
       </nav>
 
       <form method="GET" action="/talent" className="card flex flex-col gap-3 p-4 lg:flex-row lg:items-end lg:flex-wrap">
-        {group && <input type="hidden" name="group" value={group} />}
+        {vertical !== "tech" && <input type="hidden" name="vertical" value={vertical} />}
         <div className="flex-1">
           <label className="label" htmlFor="talent-q">Skills or keyword</label>
           <input
@@ -89,7 +112,7 @@ export default async function TalentSearchPage({
           <label className="label" htmlFor="talent-category">Category</label>
           <select id="talent-category" name="category" defaultValue={category} className="input">
             <option value="">All categories</option>
-            {talentCategoryOptions(db().talentProfiles).map((c) => (
+            {talentCategoryOptions(gatedStore.talentProfiles, vertical).map((c) => (
               <option key={c.slug} value={c.slug}>{c.label}</option>
             ))}
           </select>
@@ -129,13 +152,12 @@ export default async function TalentSearchPage({
         </div>
         <button type="submit" className="btn-action">Search</button>
         {hasFilters && (
-          <Link href="/talent" className="btn-ghost">Clear</Link>
+          <Link href={vertical === "tech" ? "/talent" : `/talent?vertical=${vertical}`} className="btn-ghost">Clear</Link>
         )}
       </form>
 
       <p className="text-sm text-slate-500" aria-live="polite">
-        {results.length} talent profile{results.length === 1 ? "" : "s"} found
-        {group === "tech" ? " in Software & tech" : ""}
+        {results.length} talent profile{results.length === 1 ? "" : "s"} found in {VERTICAL_META[vertical].label}
         {category ? ` in ${categoryLabel(category)}` : ""}
         {q ? ` matching “${q}”` : ""}
         {minYears ? ` · ${minYears}+ years` : ""}
@@ -151,7 +173,7 @@ export default async function TalentSearchPage({
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
           {results.map(({ profile: p, user, rating, completedJobs }) => (
-            <Link key={p.id} href={`/talent/${p.id}`} className="card group p-5 transition hover:border-trust">
+            <Link key={p.id} href={`/talent/${p.id}?v=${vertical}`} className="card group p-5 transition hover:border-trust">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <h2 className="font-bold text-slate-900">{user?.name ?? "Localent talent"}</h2>
                 <AvailabilityBadge availability={p.availability} />

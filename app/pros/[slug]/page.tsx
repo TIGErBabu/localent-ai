@@ -6,7 +6,8 @@ import { categoryLabel, config } from "@/lib/config";
 import { fmtDate } from "@/lib/utils";
 import { getSessionUser } from "@/lib/session";
 import { reportProfileAction } from "@/app/actions";
-import { Empty, Stars, TierBadge } from "@/components/ui";
+import { isTestUserId } from "@/lib/verticals";
+import { Empty, Icon, Stars, TierBadge } from "@/components/ui";
 
 function portfolioLabel(url: string, index: number): string {
   const tail = url.split("/").filter(Boolean).pop() ?? "";
@@ -22,6 +23,8 @@ export async function generateMetadata({
   const { slug } = await params;
   const profile = profileBySlug(slug);
   if (!profile) return { title: "Pro not found" };
+  // Phase E scrub: a test-account storefront never leaks its name into metadata.
+  if (isTestUserId(db(), profile.userId)) return { title: "Local pro — Localent.ai" };
   return {
     title: `${profile.businessName} — ${profile.locationLabel}`,
     description: profile.bio ?? `${profile.businessName} on Localent in ${config.metro}.`,
@@ -43,6 +46,11 @@ export default async function ProStorefrontPage({
   const rating = proRating(profile.userId);
   const owner = findUser(profile.userId);
   const sessionUser = await getSessionUser();
+  // Phase E scrub: a test-account storefront is invisible to the public —
+  // the owner and admins still see it.
+  if (isTestUserId(db(), profile.userId) && !(sessionUser && (sessionUser.role === "ADMIN" || sessionUser.id === profile.userId))) {
+    notFound();
+  }
 
   const reviews = db()
     .reviews.filter((r) => r.proId === profile.userId)
@@ -168,7 +176,11 @@ export default async function ProStorefrontPage({
                 <li key={review.id} className="card p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-sm" aria-label={`${review.ratingValue} out of 5 stars`}>
-                      <span className="text-action-dark" aria-hidden>{"★".repeat(review.ratingValue)}{"☆".repeat(5 - review.ratingValue)}</span>
+                      <span className="inline-flex items-center gap-0.5" aria-label={`${review.ratingValue} out of 5 stars`}>
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <Icon key={n} name="star" className={`h-4 w-4 ${n <= review.ratingValue ? "fill-action text-action" : "fill-slate-200 text-slate-200"}`} />
+                        ))}
+                      </span>
                       <span className="ml-1.5 font-semibold text-slate-900">{review.ratingValue}.0</span>
                     </span>
                     <span className="text-xs text-slate-400">{fmtDate(review.createdAt)}</span>

@@ -1,18 +1,30 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { adapter, db } from "@/lib/store";
+import { getSessionUser } from "@/lib/session";
 import { categoryLabel, config, talentCategoryOptions } from "@/lib/config";
-import { matchesScope, normalizeSearchText, parseScope, scopeLabel, SEARCH_SCOPES } from "@/lib/utils";
+import { parseScope, scopeLabel, SEARCH_SCOPES } from "@/lib/utils";
 import { money } from "@/lib/utils";
 import { Empty, JobTypeBadge, RiskBadge, StatusPill } from "@/components/ui";
 import { JOB_TYPES } from "@/lib/phase-b";
-import { groupCategorySlugs } from "@/lib/phase-d";
+import { searchJobsInVertical, VERTICAL_META, verticalForJobType, visibleTalentProfiles, type Vertical } from "@/lib/verticals";
 import type { JobType } from "@/lib/types";
 
 export const metadata: Metadata = {
   title: `Browse jobs in ${config.metro}`,
   description: "Open gigs, contracts and jobs on Localent — one-off home tasks for verified pros, contract work, and employment-style posts talent can apply to.",
 };
+
+// Phase E: /jobs is vertical-scoped. The ?type= param picks the vertical
+// (GIG → Local, CONTRACT → Freelance, JOB → Tech); with no type it renders
+// the Local home view. A search in one vertical never returns another
+// vertical's posts — enforced in lib/verticals.ts searchJobsInVertical.
+// Legacy ?group=tech|home|general still maps onto a type.
+const TYPE_TABS: { type: JobType; label: string; vertical: Vertical }[] = [
+  { type: "GIG", label: "Gigs · Local", vertical: "local" },
+  { type: "CONTRACT", label: "Contracts · Freelance", vertical: "freelance" },
+  { type: "JOB", label: "Jobs · Tech", vertical: "tech" },
+];
 
 export default async function JobsBrowsePage({
   searchParams,
@@ -22,59 +34,53 @@ export default async function JobsBrowsePage({
   const sp = await searchParams;
   // Public page, no session — gate freshness like /talent (see that page).
   await adapter.ensureReady();
+  const store = db();
+  const viewer = await getSessionUser();
   const q = (sp.q ?? "").trim();
-  const type = (JOB_TYPES as string[]).includes(sp.type ?? "") ? (sp.type as JobType) : "";
-  const category = (sp.category ?? "").trim();
-  // Phase D: group view — "Software & tech" surfaces tech-category posts.
   const group = (sp.group ?? "").trim();
-  const groupSlugs = group ? new Set(groupCategorySlugs(group)) : null;
+  const type: JobType = (JOB_TYPES as string[]).includes(sp.type ?? "")
+    ? (sp.type as JobType)
+    : group === "tech"
+      ? "JOB"
+      : group === "freelance"
+        ? "CONTRACT"
+        : "GIG";
+  const vertical = verticalForJobType(type);
+  const category = (sp.category ?? "").trim();
   const scope = parseScope(sp.scope);
-  const needle = normalizeSearchText(q);
 
-  const results = db().jobPosts.filter((j) => {
-    if (j.status !== "OPEN") return false;
-    if (type && j.type !== type) return false;
-    if (category && j.category !== category) return false;
-    if (groupSlugs && !groupSlugs.has(j.category)) return false;
-    if (!matchesScope(j.locationLat, j.locationLng, j.locationLabel, scope)) return false;
-    if (!needle) return true;
-    const haystack = normalizeSearchText(
-      [j.title, j.description, j.locationLabel, j.category, categoryLabel(j.category)].join(" "),
-    );
-    return haystack.includes(needle);
-  });
-  const sorted = [...results].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const sorted = searchJobsInVertical(store, vertical, { q, category, scope, viewer });
+  const meta = VERTICAL_META[vertical];
 
   return (
     <div className="space-y-8">
       <section>
-        <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">Browse jobs</h1>
+        <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">Browse {meta.shortLabel === "Local" ? "gigs" : meta.shortLabel === "Freelance" ? "contracts" : "jobs"}</h1>
         <p className="mt-1 text-slate-500">
-          Gigs go to verified pros — and simple, low-risk gigs are open to anyone to take in one click.
-          Contracts go to pros and talent, and employment-style jobs to talent — every post runs on the
-          same milestone escrow, so pay is protected either way.
+          {vertical === "local" &&
+            "Gigs go to verified pros — and simple, low-risk gigs are open to anyone to take in one click. Every post runs on the same milestone escrow, so pay is protected either way."}
+          {vertical === "freelance" &&
+            "Multi-week contracts — pros bid, talent applies, and a real contract is signed on acceptance, escrowed 30/70 like any other post."}
+          {vertical === "tech" &&
+            "Employment-style posts — talent applies with a resume on file. Employers search by skill and invite the people they like."}
         </p>
       </section>
 
-      <nav className="flex gap-2 overflow-x-auto pb-1" aria-label="Browse by group">
-        {[
-          ["", "All posts"],
-          ["tech", "Software & tech"],
-          ["home", "Home services"],
-          ["general", "General work"],
-        ].map(([g, label]) => (
+      <nav className="flex gap-2 overflow-x-auto pb-1" aria-label="Browse by type">
+        {TYPE_TABS.map((t) => (
           <Link
-            key={g || "all"}
-            href={g ? `/jobs?group=${g}` : "/jobs"}
-            className={`whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold ${group === g ? "bg-trust text-white" : "border border-slate-300 bg-white text-slate-600 hover:border-trust hover:text-trust"}`}
+            key={t.type}
+            href={`/jobs?type=${t.type}`}
+            aria-current={type === t.type ? "page" : undefined}
+            className={`whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold ${type === t.type ? "bg-trust text-white" : "border border-slate-300 bg-white text-slate-600 hover:border-trust hover:text-trust"}`}
           >
-            {label}
+            {t.label}
           </Link>
         ))}
       </nav>
 
       <form method="GET" action="/jobs" className="card flex flex-col gap-3 p-4 lg:flex-row lg:items-end">
-        {group && <input type="hidden" name="group" value={group} />}
+        <input type="hidden" name="type" value={type} />
         <div className="flex-1">
           <label className="label" htmlFor="jobs-q">Search</label>
           <input
@@ -86,20 +92,11 @@ export default async function JobsBrowsePage({
             className="input"
           />
         </div>
-        <div className="lg:w-44">
-          <label className="label" htmlFor="jobs-type">Type</label>
-          <select id="jobs-type" name="type" defaultValue={type} className="input">
-            <option value="">All types</option>
-            <option value="GIG">Gig</option>
-            <option value="CONTRACT">Contract</option>
-            <option value="JOB">Job</option>
-          </select>
-        </div>
         <div className="lg:w-60">
           <label className="label" htmlFor="jobs-category">Category</label>
           <select id="jobs-category" name="category" defaultValue={category} className="input">
             <option value="">All categories</option>
-            {talentCategoryOptions(db().talentProfiles).map((c) => (
+            {talentCategoryOptions(visibleTalentProfiles(store, viewer), vertical).map((c) => (
               <option key={c.slug} value={c.slug}>{c.label}</option>
             ))}
           </select>
@@ -113,15 +110,13 @@ export default async function JobsBrowsePage({
           </select>
         </div>
         <button type="submit" className="btn-action">Search</button>
-        {(q || type || category || group || scope !== "gainesville") && (
-          <Link href="/jobs" className="btn-ghost">Clear</Link>
+        {(q || category || scope !== "gainesville") && (
+          <Link href={`/jobs?type=${type}`} className="btn-ghost">Clear</Link>
         )}
       </form>
 
       <p className="text-sm text-slate-500" aria-live="polite">
-        {sorted.length} open post{sorted.length === 1 ? "" : "s"}
-        {group === "tech" ? " in Software & tech" : ""}
-        {type ? ` · ${type === "GIG" ? "Gig" : type === "CONTRACT" ? "Contract" : "Job"}` : ""}
+        {sorted.length} open post{sorted.length === 1 ? "" : "s"} in {meta.label}
         {category ? ` in ${categoryLabel(category)}` : ""}
         {q ? ` matching “${q}”` : ""} · {scopeLabel(scope)}
       </p>
@@ -129,12 +124,12 @@ export default async function JobsBrowsePage({
       {sorted.length === 0 ? (
         <Empty
           title="No open posts match that search"
-          body="Try a broader keyword, a different type or category, or widen the search area."
+          body="Try a broader keyword, a different category, or widen the search area."
         />
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
           {sorted.map((j) => (
-            <Link key={j.id} href={`/jobs/${j.id}`} className="card group p-5 transition hover:border-trust">
+            <Link key={j.id} href={`/jobs/${j.id}?v=${vertical}`} className="card group p-5 transition hover:border-trust">
               <div className="flex items-start justify-between gap-3">
                 <p className="font-bold text-slate-900">{j.title}</p>
                 <span className="flex shrink-0 gap-1.5"><JobTypeBadge type={j.type} />{j.type === "GIG" && <RiskBadge riskLevel={j.riskLevel} />}<StatusPill status={j.status} /></span>
@@ -162,7 +157,7 @@ export default async function JobsBrowsePage({
           Post a gig, a contract or a job — matched pros and talent are alerted instantly, and
           milestone escrow holds the money until the work is confirmed done.
         </p>
-        <Link href="/dashboard/customer/jobs/new" className="btn-action mt-4">Post a job</Link>
+        <Link href={`/dashboard/customer/jobs/new?type=${type}`} className="btn-action mt-4">Post a {type === "GIG" ? "gig" : type === "CONTRACT" ? "contract" : "job"}</Link>
       </section>
     </div>
   );

@@ -3,8 +3,9 @@ import type { Metadata } from "next";
 import { db, findUser, proRating } from "@/lib/store";
 import { getSessionUser } from "@/lib/session";
 import { submitDirectoryClaimAction } from "@/app/actions";
-import { categoryLabel, config } from "@/lib/config";
+import { categoryLabel, config, liveCategories } from "@/lib/config";
 import { matchesScope, parseScope, scopeLabel, SEARCH_SCOPES } from "@/lib/utils";
+import { publicProRating, visibleCompanyProfiles, visibleDirectoryListings, visiblePendingClaimListingIds } from "@/lib/verticals";
 import { Empty, Stars, TierBadge } from "@/components/ui";
 
 export const metadata: Metadata = {
@@ -23,8 +24,13 @@ export default async function DirectoryPage({
   const scope = parseScope(sp.scope);
   const needle = q.toLowerCase();
   const me = await getSessionUser();
+  const store = db();
 
-  const results = db().companyProfiles.filter((p) => {
+  // Phase E: public surface — test-account pros never appear here (admins
+  // and owners still see their own rows). Ratings are the public numbers.
+  const ratingFor = (userId: string) =>
+    me && (me.role === "ADMIN" || me.id === userId) ? proRating(userId) : publicProRating(store, userId);
+  const results = visibleCompanyProfiles(store, me).filter((p) => {
     if (category && !p.skillsArray.includes(category)) return false;
     if (!matchesScope(p.locationLat, p.locationLng, p.locationLabel, scope)) return false;
     if (!needle) return true;
@@ -41,13 +47,15 @@ export default async function DirectoryPage({
   });
 
   const sorted = [...results]
-    .map((profile) => ({ profile, rating: proRating(profile.userId) }))
+    .map((profile) => ({ profile, rating: ratingFor(profile.userId) }))
     .sort((a, b) => b.rating.avg - a.rating.avg || b.rating.count - a.rating.count);
 
   // Phase A directory: public business listings (NOT member accounts).
   // A listing becomes a member only when its owner claims it and completes
-  // pro registration + verification.
-  const listings = db().directoryListings.filter((l) => {
+  // pro registration + verification. Listings themselves are real public
+  // businesses — a test claim on one never hides the business; only the
+  // "claim pending" badge is gated to non-test claims.
+  const listings = visibleDirectoryListings(store, me).filter((l) => {
     if (category && l.category !== category) return false;
     if (!matchesScope(l.locationLat, l.locationLng, l.city, scope)) return false;
     if (!needle) return true;
@@ -62,6 +70,8 @@ export default async function DirectoryPage({
   const myPendingClaims = new Set(
     me ? db().directoryClaims.filter((c) => c.userId === me.id && c.status === "PENDING").map((c) => c.listingId) : [],
   );
+  // Public "claim pending" badge: only non-test claims (or the viewer's own).
+  const publicPendingClaims = visiblePendingClaimListingIds(store, me);
 
   return (
     <div className="space-y-8">
@@ -88,10 +98,9 @@ export default async function DirectoryPage({
           <label className="label" htmlFor="dir-category">Category</label>
           <select id="dir-category" name="category" defaultValue={category} className="input">
             <option value="">All categories</option>
-            {config.categories.map((c) => (
+            {liveCategories("local").map((c) => (
               <option key={c.slug} value={c.slug}>
                 {c.label}
-                {c.launch ? "" : " (coming soon)"}
               </option>
             ))}
           </select>
@@ -187,7 +196,7 @@ export default async function DirectoryPage({
                   </span>
                   {l.claimed ? (
                     <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">Claimed on Localent</span>
-                  ) : l.claimStatus === "PENDING" || myPendingClaims.has(l.id) ? (
+                  ) : publicPendingClaims.has(l.id) ? (
                     <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">Claim pending review</span>
                   ) : (
                     <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-500">Directory listing</span>
@@ -204,7 +213,7 @@ export default async function DirectoryPage({
                     </a>
                   )}
                 </div>
-                {!l.claimed && l.claimStatus !== "PENDING" && !myPendingClaims.has(l.id) && (
+                {!l.claimed && !publicPendingClaims.has(l.id) && !myPendingClaims.has(l.id) && (
                   me ? (
                     <form action={submitDirectoryClaimAction} className="mt-3 flex gap-2">
                       <input type="hidden" name="listingId" value={l.id} />

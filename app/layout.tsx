@@ -28,6 +28,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <div>
               <p className="font-semibold text-slate-700">Marketplace</p>
               <ul className="mt-2 space-y-1.5">
+                <li><a className="hover:text-trust" href="/local">Local Services</a></li>
+                <li><a className="hover:text-trust" href="/freelance">Freelance</a></li>
+                <li><a className="hover:text-trust" href="/tech">Tech Jobs</a></li>
                 <li><a className="hover:text-trust" href="/directory">Find a pro</a></li>
                 <li><a className="hover:text-trust" href="/register/customer">Post a job</a></li>
                 <li><a className="hover:text-trust" href="/register/pro">Join as a pro</a></li>

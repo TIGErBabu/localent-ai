@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { adapter, db, proRating } from "@/lib/store";
-import { categoryBySlug, config } from "@/lib/config";
-import { Empty, Stars, TierBadge } from "@/components/ui";
+import { adapter, db } from "@/lib/store";
+import { getSessionUser } from "@/lib/session";
+import { categoryBySlug, config, verticalForCategory } from "@/lib/config";
+import { publicProRating, visibleCompanyProfiles, VERTICAL_META } from "@/lib/verticals";
+import { Empty, Icon, Stars, TierBadge } from "@/components/ui";
 
 export async function generateMetadata({
   params,
@@ -33,24 +35,29 @@ export default async function ServiceCategoryPage({
   // ensureReady() — same gap /talent had. For the in-memory adapter this
   // is a no-op.
   await adapter.ensureReady();
-  const pros = db()
-    .companyProfiles.filter((p) => p.skillsArray.includes(cat.slug))
-    .map((profile) => ({ profile, rating: proRating(profile.userId) }))
+  const store = db();
+  const viewer = await getSessionUser();
+  const vertical = verticalForCategory(cat.slug) ?? "local";
+  // Phase E: public surface — test-account pros never appear here.
+  const pros = visibleCompanyProfiles(store, viewer)
+    .filter((p) => p.skillsArray.includes(cat.slug))
+    .map((profile) => ({ profile, rating: publicProRating(store, profile.userId) }))
     .sort((a, b) => b.rating.avg - a.rating.avg || b.rating.count - a.rating.count);
+  const isLive = cat.status === "live";
 
   return (
     <div className="space-y-10">
       <section className="rounded-3xl bg-trust px-6 py-10 text-white md:px-10">
-        <p className="text-sm font-bold uppercase tracking-widest text-white/70">{config.metro}</p>
-        <h1 className="mt-2 text-3xl font-extrabold tracking-tight md:text-4xl">
-          <span aria-hidden>{cat.icon} </span>
+        <p className="text-sm font-bold uppercase tracking-widest text-white/70">{config.metro} · {VERTICAL_META[vertical].label}</p>
+        <h1 className="mt-2 flex items-center gap-3 text-3xl font-extrabold tracking-tight md:text-4xl">
+          <span className="grid h-12 w-12 place-items-center rounded-xl bg-white/15 text-white"><Icon name={cat.icon} className="h-7 w-7" /></span>
           {cat.label}
         </h1>
         <p className="mt-3 max-w-2xl text-white/85">{cat.blurb}</p>
-        {!cat.launch && (
+        {!isLive && (
           <p className="mt-5 inline-flex rounded-lg bg-white/15 px-3 py-2 text-sm font-semibold">
-            Launching soon in Gainesville — {cat.label} is not live yet. Join as a pro to be first in line,
-            or post a plumbing, electrical or handyman job today.
+            {cat.label} is in early access — we are gathering the first pros and customers in
+            {config.metro}. Join as a pro to be first in line, or post a job in a live trade today.
           </p>
         )}
       </section>
@@ -64,9 +71,9 @@ export default async function ServiceCategoryPage({
             <Empty
               title={`No ${cat.label.toLowerCase()} pros yet`}
               body={
-                cat.launch
+                isLive
                   ? "New pros are joining Localent every week. Post your job and we will alert matching pros as they come on board."
-                  : `${cat.label} launches soon in Gainesville. Check back shortly, or browse the trades that are already live.`
+                  : `${cat.label} is in early access in Gainesville. Join as a pro to be first in line, or browse the trades that are already live.`
               }
             />
           </div>
@@ -85,8 +92,8 @@ export default async function ServiceCategoryPage({
                 <p className="mt-3 text-sm text-slate-500">
                   {profile.locationLabel} · Responds in ~{profile.responseTimeHours}h · {profile.yearsInBusiness} yrs in business
                 </p>
-                <span className="mt-3 inline-block text-sm font-semibold text-trust group-hover:underline">
-                  View storefront →
+                <span className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-trust group-hover:underline">
+                  View storefront <Icon name="arrow" className="h-4 w-4" />
                 </span>
               </Link>
             ))}
@@ -117,7 +124,10 @@ export default async function ServiceCategoryPage({
         <p className="mx-auto mt-1 max-w-lg text-sm text-slate-600">
           Post your job for free and compare bids — every payment runs through milestone escrow.
         </p>
-        <Link href="/register/customer" className="btn-action mt-4">Post a job</Link>
+        <div className="mt-4 flex flex-wrap justify-center gap-3">
+          <Link href="/register/customer" className="btn-action">Post a job</Link>
+          <Link href="/register/pro" className="btn-ghost">Join as a pro</Link>
+        </div>
       </section>
     </div>
   );
