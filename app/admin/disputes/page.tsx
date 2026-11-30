@@ -6,8 +6,9 @@ import { adminResolveDisputeAction } from "@/app/actions";
 import { requireRole } from "@/lib/session";
 import { AdminNav } from "@/components/DashNav";
 
-export default async function AdminDisputesPage() {
+export default async function AdminDisputesPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const admin = await requireRole("ADMIN");
+  const sp = await searchParams;
   const data = db();
 
   const disputes = [...data.disputes].sort((a, b) => {
@@ -25,6 +26,12 @@ export default async function AdminDisputesPage() {
           Signed in as {admin.name}. Review the job, its escrow milestones and the chat record before releasing or refunding held funds.
         </p>
       </div>
+
+      {sp.error === "payout" && (
+        <p className="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">
+          The worker on that job hasn&rsquo;t connected a payout account yet, so <strong>nothing was released</strong> and the dispute stays open. Ask the worker to connect payouts from their dashboard, then retry the release.
+        </p>
+      )}
 
       {disputes.length === 0 ? (
         <Empty title="No disputes" body="When a customer or pro opens a dispute, it will appear here with its escrow and chat record." />

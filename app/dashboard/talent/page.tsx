@@ -3,19 +3,21 @@ import { requireRole } from "@/lib/session";
 import { applicationsForTalent, contractsForUser, db, findJob, invitationsForTalent, talentProfileByUserId, proRating } from "@/lib/store";
 import { computeLadderState, TRUST_LADDER_CAP_CENTS, TRUST_LADDER_JOBS_REQUIRED, TRUST_LADDER_MIN_AVG_RATING } from "@/lib/phase-c";
 import { categoryLabel } from "@/lib/config";
+import { config } from "@/lib/config";
 import { money } from "@/lib/utils";
 import { TalentNav } from "@/components/DashNav";
 import { AvailabilityBadge, ContractBox, Empty, JobTypeBadge, StatusPill, Stars } from "@/components/ui";
-import { respondInvitationAction } from "@/app/actions";
+import { connectPayoutsAction, respondInvitationAction } from "@/app/actions";
 
 export default async function TalentDashboardPage({
   searchParams,
 }: {
-  searchParams: Promise<{ invite?: string }>;
+  searchParams: Promise<{ invite?: string; connected?: string }>;
 }) {
   const user = await requireRole("TALENT");
   const sp = await searchParams;
   const p = talentProfileByUserId(user.id);
+  const acct = db().proPayoutAccounts.find((a) => a.userId === user.id);
   const unread = db().notifications.filter((x) => x.userId === user.id && !x.read);
   const myApplications = applicationsForTalent(user.id);
   // Phase D: pending invites to apply, and contracts where I'm the worker.
@@ -164,6 +166,30 @@ export default async function TalentDashboardPage({
           </div>
         </section>
       )}
+
+      <section className="card mt-4 p-6">
+        <h2 className="font-bold text-slate-900">Payouts</h2>
+        {sp.connected && (
+          <p className="mt-2 rounded-xl bg-trust-soft px-3 py-2 text-sm font-semibold text-trust">
+            Payouts connected{config.demoMode ? " (demo)" : ""}. Escrow releases from your jobs and contracts can now reach your bank account.
+          </p>
+        )}
+        {acct ? (
+          <dl className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
+            <div><dt className="text-slate-500">Account</dt><dd className="font-semibold">{acct.stripeAccountId}</dd></div>
+            <div><dt className="text-slate-500">Onboarding</dt><dd className="font-semibold">{acct.onboardingStatus}</dd></div>
+            <div><dt className="text-slate-500">Payouts</dt><dd className="font-semibold">{acct.payoutsEnabled ? "Enabled" : "Not enabled yet"}</dd></div>
+          </dl>
+        ) : (
+          <p className="mt-2 text-sm text-slate-500">No payout account yet — connect one so escrow releases from your jobs and contracts can reach your bank.</p>
+        )}
+        {(!acct || !acct.payoutsEnabled) && (
+          <form action={connectPayoutsAction} className="mt-4"><button className="btn-action" type="submit">Connect payouts with Stripe{config.demoMode ? " (demo)" : ""}</button></form>
+        )}
+        <p className="mt-2 text-sm text-slate-500">
+          Powered by Stripe Connect. {config.demoMode ? "Demo mode simulates onboarding and transfers — no real bank account is touched." : "Onboarding and payouts run through Stripe — escrow releases go straight to your bank account."}
+        </p>
+      </section>
 
       <section className="card mt-4 p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">

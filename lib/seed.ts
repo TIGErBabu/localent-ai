@@ -158,6 +158,11 @@ export function buildSeed(): StoreData {
       { id: "po-handyworks", userId: "u-pro-handyworks", stripeAccountId: "acct_demo_handyworks", onboardingStatus: "PENDING", kycStatus: "PENDING", payoutsEnabled: false, createdAt: T },
       { id: "po-pipepros", userId: "u-pro-pipepros", stripeAccountId: "acct_demo_pipepros", onboardingStatus: "PENDING", kycStatus: "PENDING", payoutsEnabled: false, createdAt: T },
       { id: "po-brightspark", userId: "u-pro-brightspark", stripeAccountId: "acct_demo_brightspark", onboardingStatus: "NOT_STARTED", kycStatus: "NOT_STARTED", payoutsEnabled: false, createdAt: T },
+      // Talents receive escrow releases too, so they carry payout rows just
+      // like pros — NOT_STARTED here so the demo talent dashboard can
+      // exercise the Connect-payouts onboarding step.
+      { id: "po-dev", userId: "u-talent-dev", stripeAccountId: "acct_demo_u-talent-dev", onboardingStatus: "NOT_STARTED", kycStatus: "NOT_STARTED", payoutsEnabled: false, createdAt: T },
+      { id: "po-data", userId: "u-talent-data", stripeAccountId: "acct_demo_u-talent-data", onboardingStatus: "NOT_STARTED", kycStatus: "NOT_STARTED", payoutsEnabled: false, createdAt: T },
     ],
     disputes: [
       { id: "disp-heater", jobId: "job-waterheater", openedBy: "u-cust-maya", reason: "Water heater replaced but a slow drip continues at the base; floor still wet. Customer asks for a return visit before the balance is released.", status: "OPEN", resolution: null, createdAt: "2026-11-09T08:10:00.000Z", resolvedAt: null },

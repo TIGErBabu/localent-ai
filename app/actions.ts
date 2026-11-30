@@ -15,7 +15,7 @@ import { canChat, isJobCustomer, isJobPro } from "@/lib/policy";
 import { computeSplit, maskContacts, milestoneShare, money, nowIso, roundCoord, slugify, uid, GAINESVILLE_CENTER } from "@/lib/utils";
 import { deleteResumeFile, uploadEvidence, uploadResume, validateEvidenceFile, validateResumeFile } from "@/lib/storage";
 import { config, mergeTalentCategories, resolveRiskLevelForPost } from "@/lib/config";
-import { chargeToEscrow, createConnectAccount, createConnectAccountLink, getStripe, refundPaymentIntent, runBackgroundCheck, sendSms, stripeKeyKind, transferToPro } from "@/lib/adapters";
+import { chargeToEscrow, createConnectAccount, createConnectAccountLink, getStripe, refundPaymentIntent, resolvePayoutDestination, runBackgroundCheck, sendSms, stripeKeyKind, transferToPro } from "@/lib/adapters";
 import type { User } from "@/lib/types";
 
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
@@ -119,6 +119,12 @@ export async function registerTalentAction(fd: FormData) {
     serviceRadiusMiles: 25, locationLat: GAINESVILLE_CENTER.lat, locationLng: GAINESVILLE_CENTER.lng,
     locationLabel: config.metro, resumeStorageKey: null, resumeFileName: null, resumeUploadedAt: null, createdAt: nowIso(),
   });
+  // Talents receive escrow releases exactly like pros, so they need a
+  // payout account row from day one — without one the release path has no
+  // destination at all (observed live 2026-11-29: a talent worker's
+  // CONTRACT release failed with Stripe "No such destination" because no
+  // payout row existed and the fallback was an `acct_pending_` placeholder).
+  db().proPayoutAccounts.push({ id: uid("po"), userId: user.id, stripeAccountId: config.demoMode ? `acct_demo_${user.id}` : `acct_pending_${user.id}`, onboardingStatus: "NOT_STARTED", kycStatus: "NOT_STARTED", payoutsEnabled: false, createdAt: nowIso() });
   await issueSession(user);
   redirect("/dashboard/talent");
 }
@@ -597,22 +603,35 @@ export async function fundMilestoneAction(fd: FormData) {
 //     and a retry would transfer it a second time. The HELD-only guard
 //     above only protects against double payment if the RELEASED state
 //     actually reached the DB.
-async function releaseMilestone(msId: string, actor: User): Promise<boolean> {
+async function releaseMilestone(msId: string, actor: User): Promise<{ ok: true } | { ok: false; reason: "payout" | "transfer" }> {
   const ms = db().paymentMilestones.find((m) => m.id === msId);
-  if (!ms || ms.status !== "HELD") return true;
+  if (!ms || ms.status !== "HELD") return { ok: true };
   const job = findJob(ms.jobId)!;
   const bid = db().bids.find((b) => b.id === ms.bidId)!;
   const acct = db().proPayoutAccounts.find((a) => a.userId === bid.proId);
+  // Never hand Stripe a placeholder destination: workers who never
+  // finished payout onboarding carry `acct_pending_<userId>` (or no payout
+  // row at all — talents registered before payout onboarding existed), and
+  // stripe.transfers.create rejects those with resource_missing ("No such
+  // destination") — observed live 2026-11-29 on a talent-worked CONTRACT
+  // job. Refuse BEFORE any Stripe call so the caller can name the real
+  // problem (worker hasn't connected payouts) instead of the generic
+  // release error; nothing is transferred and the milestone stays HELD.
+  const dest = resolvePayoutDestination(acct?.stripeAccountId, bid.proId, getStripe() !== null);
+  if (!dest.ok) {
+    console.error("[localent] release blocked: worker has no connected payout account", { jobId: job.id, milestoneId: ms.id, workerId: bid.proId });
+    return { ok: false, reason: "payout" };
+  }
   let t: Awaited<ReturnType<typeof transferToPro>>;
   try {
     // Transfer the ledger's net for this milestone: escrow minus the same
     // milestoneShare() commission the funding action ledgered, so the
     // transfer and the payments row can never disagree by a cent.
     const commissionShare = milestoneShare(bid.proCommissionCents, milestonesForJob(job.id), ms.seq);
-    t = await transferToPro(acct?.stripeAccountId ?? (config.demoMode ? "acct_demo" : `acct_pending_${bid.proId}`), ms.amountCents - commissionShare, { jobId: job.id, milestoneId: ms.id });
+    t = await transferToPro(dest.destination, ms.amountCents - commissionShare, { jobId: job.id, milestoneId: ms.id });
   } catch (e) {
     console.error("[localent] transferToPro failed", e);
-    return false;
+    return { ok: false, reason: "transfer" };
   }
   ms.status = "RELEASED"; ms.transferId = t.transferId;
   const pay = db().payments.find((p) => p.milestoneId === ms.id);
@@ -620,7 +639,7 @@ async function releaseMilestone(msId: string, actor: User): Promise<boolean> {
   notify(bid.proId, "PAYOUT", `${money(ms.amountCents)} escrow released for “${job.title}” (milestone ${ms.seq}). Net of commission is on its way to your bank.`, job.id);
   await persist();
   void actor;
-  return true;
+  return { ok: true };
 }
 async function refundMilestone(msId: string) {
   const ms = db().paymentMilestones.find((m) => m.id === msId);
@@ -793,15 +812,20 @@ export async function confirmCompletionAction(fd: FormData) {
   // immediately and reports Stripe failures instead of throwing. If any
   // milestone is still HELD afterwards, the job is NOT completed —
   // completion stays requested, the job page shows the truthful
-  // per-milestone state under the ?error=release banner, and the
-  // customer can retry (already-RELEASED milestones are skipped).
+  // per-milestone state under the error banner, and the customer can
+  // retry (already-RELEASED milestones are skipped). A "payout" failure
+  // means the worker never connected a payout account — the banner names
+  // that instead of the generic release error, so the customer knows
+  // exactly what to ask the worker to do.
   let allReleased = true;
+  let payoutBlocked = false;
   for (const ms of milestonesForJob(job.id)) {
-    if (!(await releaseMilestone(ms.id, user))) allReleased = false;
+    const r = await releaseMilestone(ms.id, user);
+    if (!r.ok) { allReleased = false; if (r.reason === "payout") payoutBlocked = true; }
   }
   if (!allReleased) {
     await persist();
-    redirect(`/dashboard/customer/jobs/${job.id}?error=release`);
+    redirect(`/dashboard/customer/jobs/${job.id}?error=${payoutBlocked ? "payout" : "release"}`);
   }
   // Re-fetch before mutating: the release loop awaits Stripe + flushes, and
   // a cache refresh inside it would orphan the job object fetched at the top
@@ -890,10 +914,21 @@ export async function submitVerificationAction(fd: FormData) {
 }
 export async function connectPayoutsAction() {
   const user = await me();
-  const acct = db().proPayoutAccounts.find((a) => a.userId === user.id);
-  if (!acct) redirect("/dashboard/pro/wallet");
+  // Workers are pros AND talents — both receive escrow releases, so both
+  // onboard to Stripe Connect through this one action. Find-or-create the
+  // payout row: talents registered before payout onboarding existed (and
+  // any legacy account) have no row at all, and the old code bounced those
+  // straight back to the pro wallet without ever onboarding them.
+  let acct = db().proPayoutAccounts.find((a) => a.userId === user.id);
+  if (!acct) {
+    if (user.role !== "PRO" && user.role !== "TALENT") redirect("/dashboard/customer");
+    acct = { id: uid("po"), userId: user.id, stripeAccountId: config.demoMode ? `acct_demo_${user.id}` : `acct_pending_${user.id}`, onboardingStatus: "NOT_STARTED", kycStatus: "NOT_STARTED", payoutsEnabled: false, createdAt: nowIso() };
+    db().proPayoutAccounts.push(acct);
+  }
+  // Stripe returns the worker to their own dashboard, not the pro wallet.
+  const home = user.role === "TALENT" ? "/dashboard/talent" : "/dashboard/pro/wallet";
   if (getStripe()) {
-    // Live path: create the pro's Connect Express account if they only have a
+    // Live path: create the worker's Connect Express account if they only have a
     // demo placeholder, then send them to Stripe-hosted onboarding. Status
     // flips back via the account.updated webhook.
     if (!acct.stripeAccountId.startsWith("acct_") || acct.stripeAccountId.startsWith("acct_demo") || acct.stripeAccountId.startsWith("acct_pending")) {
@@ -902,13 +937,13 @@ export async function connectPayoutsAction() {
       acct.onboardingStatus = "PENDING";
     }
     const base = process.env.NEXT_PUBLIC_APP_URL ?? "https://localent-ai.vercel.app";
-    const link = await createConnectAccountLink(acct.stripeAccountId, `${base}/dashboard/pro/wallet?refresh=1`, `${base}/dashboard/pro/wallet?connected=1`);
+    const link = await createConnectAccountLink(acct.stripeAccountId, `${base}${home}?refresh=1`, `${base}${home}?connected=1`);
     await persist();
     redirect(link.url);
   }
   acct.onboardingStatus = "COMPLETE"; acct.kycStatus = "VERIFIED"; acct.payoutsEnabled = true;
   await persist();
-  redirect("/dashboard/pro/wallet?connected=1");
+  redirect(`${home}?connected=1`);
 }
 export async function updateSettingsAction(fd: FormData) {
   const user = await me();
@@ -960,14 +995,18 @@ export async function adminResolveDisputeAction(fd: FormData) {
     // Stripe transfer leaves that milestone HELD (successes are already
     // persisted by releaseMilestone), so the dispute must stay OPEN and
     // the job must not be marked COMPLETED — the admin can retry from
-    // this page, which shows the real per-milestone state.
+    // this page, which shows the real per-milestone state. A "payout"
+    // failure means the worker never connected a payout account, so the
+    // redirect names it (?error=payout) instead of failing silently.
     let allReleased = true;
+    let payoutBlocked = false;
     for (const ms of milestonesForJob(job.id)) {
-      if (!(await releaseMilestone(ms.id, admin))) allReleased = false;
+      const r = await releaseMilestone(ms.id, admin);
+      if (!r.ok) { allReleased = false; if (r.reason === "payout") payoutBlocked = true; }
     }
     if (!allReleased) {
       await persist();
-      redirect("/admin/disputes");
+      redirect(payoutBlocked ? "/admin/disputes?error=payout" : "/admin/disputes");
     }
     liveJob.status = "COMPLETED";
     liveDispute.status = "RESOLVED_RELEASE";

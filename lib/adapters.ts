@@ -118,6 +118,31 @@ export async function chargeToEscrow(jobId: string, amountCents: number, opts?: 
   return { mode: "live", paymentIntentId: pi.id, clientSecret: pi.client_secret, status: pi.status, note: "Live key configured: PaymentIntent created but NOT confirmed — live card collection is not yet enabled, no funds held." };
 }
 
+// Payout destinations: a real Stripe Connect account id is required before
+// any live transfer. Workers who never finished onboarding carry a
+// placeholder (live: `acct_pending_<userId>`, demo: `acct_demo_<userId>`)
+// or no payout row at all. Passing a placeholder to
+// stripe.transfers.create fails with resource_missing ("No such
+// destination") — observed live 2026-11-29 on a CONTRACT job whose worker
+// was a talent with no payout onboarding at all. The release path must
+// refuse placeholders BEFORE calling Stripe, so the caller can name the
+// real problem (worker hasn't connected payouts) instead of the generic
+// release error. Demo mode simulates transfers, so any destination
+// (including the demo placeholder) is fine there.
+export type PayoutDestination = { ok: true; destination: string } | { ok: false; reason: "payout" };
+export function resolvePayoutDestination(stripeAccountId: string | null | undefined, workerId: string, live: boolean): PayoutDestination {
+  if (!live) return { ok: true, destination: stripeAccountId ?? "acct_demo" };
+  if (
+    stripeAccountId &&
+    stripeAccountId.startsWith("acct_") &&
+    !stripeAccountId.startsWith("acct_demo") &&
+    !stripeAccountId.startsWith("acct_pending")
+  ) {
+    return { ok: true, destination: stripeAccountId };
+  }
+  return { ok: false, reason: "payout" };
+}
+
 export async function transferToPro(stripeAccountId: string, amountCents: number, opts?: { jobId?: string; milestoneId?: string }): Promise<{ mode: "demo" | "live"; transferId: string }> {
   const stripe = getStripe();
   if (!stripe) {

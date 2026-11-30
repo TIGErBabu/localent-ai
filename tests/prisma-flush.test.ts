@@ -129,6 +129,7 @@ import {
   uploadEvidence,
   validateEvidenceFile,
 } from "../lib/storage";
+import { resolvePayoutDestination } from "../lib/adapters";
 import type { JobPost, StoreData } from "../lib/types";
 
 // The adapter refuses to hydrate without a DATABASE_URL; the fake factory
@@ -1070,6 +1071,7 @@ async function main() {
   phaseDFlowTests();
   await evidenceTests();
   await completionRequestTests();
+  payoutDestinationTests();
   if (failures > 0) {
     console.error(`\n${failures} check(s) FAILED`);
     process.exit(1);
@@ -2009,6 +2011,97 @@ async function completionRequestTests() {
     `forceRefresh at ${refreshAt}, findJob at ${fetchAt}`);
   check("source guard: requestCompletionAction mutates completionRequestedAt after the refresh",
     fnBody.indexOf("completionRequestedAt = nowIso()") > refreshAt);
+}
+
+// ─── Part 13: release refuses placeholder payout destinations ──────────────
+// Live 2026-11-29: a CONTRACT job whose worker was a talent failed all
+// three Confirm clicks with Stripe resource_missing ("No such destination:
+// 'acct_pending_635f2a97-...']"). Talents had no payout onboarding at all
+// — registerTalentAction created no proPayoutAccounts row, so
+// releaseMilestone fell back to the `acct_pending_<workerId>` placeholder
+// and handed it straight to stripe.transfers.create. The Nov 16 gig
+// completed only because its worker was a pro with a real Connect account.
+// Guards: (a) the pure resolver — live mode accepts only a real `acct_`
+// id and refuses demo/live placeholders and missing ids; demo mode keeps
+// simulating with any destination; (b) source guards pinning the wiring —
+// releaseMilestone resolves before transferring, confirmCompletionAction
+// and adminResolveDisputeAction surface ?error=payout, talent registration
+// creates the payout row, connectPayoutsAction onboards talents too, the
+// talent dashboard offers the Connect entry, and the demo seed gives both
+// demo talents a payout row so the onboarding step is exercisable.
+function payoutDestinationTests() {
+  console.log("Part 13: release refuses placeholder payout destinations:");
+
+  // (a) The resolver, live mode (real Stripe).
+  const real = resolvePayoutDestination("acct_1UcVOaAyFkmOO6XR", "u-talent", true);
+  check("live + real Connect id resolves to that destination",
+    real.ok === true && real.destination === "acct_1UcVOaAyFkmOO6XR");
+  check("live + acct_pending_ placeholder refuses with reason payout",
+    resolvePayoutDestination("acct_pending_635f2a97-e431-4534-b62e-e78a3b8598b8", "u-talent", true).ok === false);
+  check("live + missing payout account refuses with reason payout",
+    resolvePayoutDestination(null, "u-talent", true).ok === false &&
+    resolvePayoutDestination(undefined, "u-talent", true).ok === false);
+  check("live + demo placeholder refuses (must never reach live Stripe)",
+    resolvePayoutDestination("acct_demo_u-talent-dev", "u-talent", true).ok === false);
+  check("live + empty string refuses",
+    resolvePayoutDestination("", "u-talent", true).ok === false);
+  check("live refusal carries reason payout, not a silent fallback",
+    (() => { const r = resolvePayoutDestination("acct_pending_x", "u-x", true); return !r.ok && r.reason === "payout"; })());
+
+  // (a2) Demo mode keeps simulating — the demo placeholder IS the
+  // destination there, and a missing row falls back to "acct_demo".
+  check("demo + demo placeholder resolves (simulated transfer)",
+    (() => { const r = resolvePayoutDestination("acct_demo_u-talent-dev", "u-talent", false); return r.ok === true && r.destination === "acct_demo_u-talent-dev"; })());
+  check("demo + missing payout account resolves to acct_demo fallback",
+    (() => { const r = resolvePayoutDestination(null, "u-talent", false); return r.ok === true && r.destination === "acct_demo"; })());
+
+  // (b) Source guards.
+  const actionsSrc = readFileSync(new URL("../app/actions.ts", import.meta.url), "utf8");
+  const relStart = actionsSrc.indexOf("async function releaseMilestone");
+  const relEnd = actionsSrc.indexOf("\nasync function refundMilestone", relStart);
+  const relBody = actionsSrc.slice(relStart, relEnd === -1 ? undefined : relEnd);
+  check("source guard: releaseMilestone resolves the payout destination before transferToPro",
+    relBody.indexOf("resolvePayoutDestination") !== -1 &&
+    relBody.indexOf("resolvePayoutDestination") < relBody.indexOf("transferToPro("));
+  check("source guard: releaseMilestone no longer passes an acct_pending_ fallback to Stripe",
+    !relBody.includes("acct_pending_${"));
+  check("source guard: releaseMilestone returns a payout reason instead of a bare boolean",
+    relBody.includes('reason: "payout"') && relBody.includes('reason: "transfer"'));
+  const confirmStart = actionsSrc.indexOf("export async function confirmCompletionAction");
+  const confirmEnd = actionsSrc.indexOf("\nexport async function", confirmStart + 10);
+  const confirmBody = actionsSrc.slice(confirmStart, confirmEnd === -1 ? undefined : confirmEnd);
+  check("source guard: confirmCompletionAction surfaces ?error=payout when the worker has no payout account",
+    confirmBody.includes('?error=${payoutBlocked ? "payout" : "release"}'));
+  const disputeStart = actionsSrc.indexOf("export async function adminResolveDisputeAction");
+  const disputeEnd = actionsSrc.indexOf("\nexport async function", disputeStart + 10);
+  const disputeBody = actionsSrc.slice(disputeStart, disputeEnd === -1 ? undefined : disputeEnd);
+  check("source guard: adminResolveDisputeAction surfaces ?error=payout on a payout-blocked release",
+    disputeBody.includes("/admin/disputes?error=payout"));
+  const regStart = actionsSrc.indexOf("export async function registerTalentAction");
+  const regEnd = actionsSrc.indexOf("\nexport async function", regStart + 10);
+  const regBody = actionsSrc.slice(regStart, regEnd === -1 ? undefined : regEnd);
+  check("source guard: registerTalentAction creates a payout account row for the new talent",
+    regBody.includes("proPayoutAccounts.push"));
+  const connStart = actionsSrc.indexOf("export async function connectPayoutsAction");
+  const connEnd = actionsSrc.indexOf("\nexport async function", connStart + 10);
+  const connBody = actionsSrc.slice(connStart, connEnd === -1 ? undefined : connEnd);
+  check("source guard: connectPayoutsAction find-or-creates the payout row (legacy talents have none)",
+    connBody.includes("db().proPayoutAccounts.find") && connBody.includes("db().proPayoutAccounts.push"));
+  check("source guard: connectPayoutsAction returns talents to their own dashboard, not the pro wallet",
+    connBody.includes('"/dashboard/talent"') && connBody.includes("const home = user.role === \"TALENT\""));
+  check("source guard: connectPayoutsAction no longer bounces a missing payout row to the pro wallet",
+    !connBody.includes('if (!acct) redirect("/dashboard/pro/wallet")'));
+
+  const talentDashSrc = readFileSync(new URL("../app/dashboard/talent/page.tsx", import.meta.url), "utf8");
+  check("source guard: talent dashboard offers the Connect payouts entry",
+    talentDashSrc.includes("Connect payouts with Stripe") && talentDashSrc.includes("connectPayoutsAction"));
+  const custJobSrc = readFileSync(new URL("../app/dashboard/customer/jobs/[id]/page.tsx", import.meta.url), "utf8");
+  check("source guard: customer job page renders the payout error banner",
+    custJobSrc.includes('sp.error === "payout"') && custJobSrc.includes("hasn&rsquo;t connected a payout account"));
+  const seedSrc = readFileSync(new URL("../lib/seed.ts", import.meta.url), "utf8");
+  check("source guard: demo seed gives both demo talents a payout row (onboarding exercisable in demo)",
+    seedSrc.includes('userId: "u-talent-dev"') && seedSrc.includes('userId: "u-talent-data"') &&
+    seedSrc.includes('id: "po-dev"') && seedSrc.includes('id: "po-data"'));
 }
 
 void main();
