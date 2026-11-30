@@ -9,7 +9,7 @@ import { REFRESH_COOKIE } from "@/lib/cookies";
 import { hashPassword, sha256Hex, verifyPassword } from "@/lib/password";
 import { adapter, db, findJob, findUserByEmail, acceptedBid, milestonesForJob, notify, audit, matchProsForJob, matchTalentForJob, profileByUserId, talentProfileByUserId, directoryListingById, milestone1Funded, findApplication, findPackage, applicationsForJob } from "@/lib/store";
 import { acceptApplicationInStore, acceptBidInStore, bookPackageInStore, canBidOnJob, createPackageInStore, parseJobType, setApplicationStatusInStore, submitApplicationInStore, validatePackageInput, JOB_TYPE_LABELS } from "@/lib/phase-b";
-import { takeGigInStore } from "@/lib/phase-c";
+import { takeGigInStore, bidGateReason } from "@/lib/phase-c";
 import { canChat, isJobCustomer, isJobPro } from "@/lib/policy";
 import { computeSplit, maskContacts, milestoneShare, money, nowIso, roundCoord, slugify, uid, GAINESVILLE_CENTER } from "@/lib/utils";
 import { deleteResumeFile, uploadResume, validateResumeFile } from "@/lib/storage";
@@ -270,6 +270,9 @@ export async function submitBidAction(fd: FormData) {
   const user = await me();
   const job = findJob(s(fd, "jobId"));
   if (!job || user.role !== "PRO" || !canBidOnJob(job)) redirect("/dashboard/pro/leads");
+  // Trust-line gate: a LICENSED gig is verified-pro-only. Enforced here,
+  // not just in the form — the badge says "Verified pros only".
+  if (bidGateReason(job, profileByUserId(user.id)?.verificationTier)) redirect(`/dashboard/pro/jobs/${job.id}?error=verified`);
   const total = Math.round(n(fd, "totalDollars") * 100);
   if (total <= 0) redirect(`/dashboard/pro/leads?job=${job.id}&error=amount`);
   // Split is computed server-side from config rates — client numbers are ignored.

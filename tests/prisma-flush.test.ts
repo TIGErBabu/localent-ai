@@ -47,6 +47,10 @@
 //     completed jobs, lifting at 3 completed + avg ≥ 4.0 + no open
 //     disputes), all enforced server-side in lib/phase-c.ts.
 //  8. Completion code recovery (see Part 8 above).
+//  9. LICENSED gig bid gate: a gig badged "Verified pros only" must refuse
+//     bids from pros below VERIFIED_PRO, server-side, on BOTH bid paths
+//     (observed live 2026-11-29: a tier-NONE pro's $200 bid on an
+//     electrical gig sat PENDING). SIMPLE gigs stay open to any pro.
 
 import { PrismaDataAdapter } from "../lib/prisma-adapter";
 import { categoryLabel, defaultRiskLevelForCategory, resolveRiskLevelForPost, talentCategoryOptions } from "../lib/config";
@@ -58,6 +62,7 @@ import {
   submitApplicationInStore,
 } from "../lib/phase-b";
 import {
+  bidGateReason,
   budgetMidpointCents,
   computeLadderState,
   takeEligibility,
@@ -76,7 +81,7 @@ import {
   type Row,
   type StoreKey,
 } from "../lib/prisma-mapping";
-import type { StoreData } from "../lib/types";
+import type { JobPost, StoreData } from "../lib/types";
 
 // The adapter refuses to hydrate without a DATABASE_URL; the fake factory
 // below means it is never actually used to connect.
@@ -1002,6 +1007,7 @@ async function main() {
   phaseCDiffTests();
   phaseCFlowTests();
   completionCodeTests();
+  bidGateTests();
   if (failures > 0) {
     console.error(`\n${failures} check(s) FAILED`);
     process.exit(1);
@@ -1285,6 +1291,50 @@ function completionCodeTests() {
   const panelShown = completionCodeFromNotifications(seed.notifications, "job-panel", "u-cust-jordan") ?? panel.completionCode;
   check("seeded demo job-panel (no notification) → fallback code 739204",
     panelShown === "739204");
+}
+
+// ─── Part 9: LICENSED gig bid gate (verified pros only) ───────────────────
+function bidGateTests() {
+  console.log("Part 9: LICENSED gig bid gate (verified pros only)");
+  const gig = (id: string, riskLevel: "SIMPLE" | "LICENSED", type: "GIG" | "JOB" | "CONTRACT" = "GIG"): JobPost => ({
+    id, customerId: "u-cust", title: `Gig ${id}`, category: "electrical",
+    description: "d", budgetMinCents: 15000, budgetMaxCents: 30000,
+    locationLat: 29.64, locationLng: -82.32, locationLabel: "Gainesville, FL",
+    status: "OPEN", type, riskLevel, preferredDate: null, matchedProLimit: 5,
+    completionCode: null, completionCodeHash: null,
+    completionRequestedAt: null, createdAt: ISO,
+  });
+  const licensed = gig("j-lic", "LICENSED");
+  const simple = gig("j-sim", "SIMPLE");
+  const GATE = "This gig is licensed work — complete verification to bid";
+
+  check("LICENSED gig + tier NONE → gated", bidGateReason(licensed, "NONE") === GATE);
+  check("LICENSED gig + tier BASIC_ID → gated", bidGateReason(licensed, "BASIC_ID") === GATE);
+  check("LICENSED gig + no profile (undefined tier) → gated", bidGateReason(licensed, undefined) === GATE);
+  check("LICENSED gig + tier VERIFIED_PRO → open", bidGateReason(licensed, "VERIFIED_PRO") === null);
+  check("SIMPLE gig + tier NONE → open", bidGateReason(simple, "NONE") === null);
+  check("SIMPLE gig + tier BASIC_ID → open", bidGateReason(simple, "BASIC_ID") === null);
+  check("CONTRACT post with LICENSED risk → open (gate is GIG-only)",
+    bidGateReason(gig("j-con", "LICENSED", "CONTRACT"), "NONE") === null);
+  check("JOB post → open (gate is GIG-only)",
+    bidGateReason(gig("j-job", "LICENSED", "JOB"), "NONE") === null);
+
+  // Seed-shaped check: the demo pros against the seeded LICENSED
+  // electrical gig job-fan — the exact shape of the live incident
+  // (a tier-NONE pro's bid on a licensed electrical gig).
+  const seed = buildSeed();
+  const fan = seed.jobPosts.find((j) => j.id === "job-fan")!;
+  const tierOf = (userId: string) =>
+    seed.companyProfiles.find((p) => p.userId === userId)?.verificationTier;
+  check("seed: BrightSpark (NONE) gated on LICENSED job-fan",
+    bidGateReason(fan, tierOf("u-pro-brightspark")) === GATE);
+  check("seed: SparkSafe (VERIFIED_PRO) may bid on LICENSED job-fan",
+    bidGateReason(fan, tierOf("u-pro-sparksafe")) === null);
+  check("seed: FlowRight (VERIFIED_PRO) may bid on LICENSED job-leak",
+    bidGateReason(seed.jobPosts.find((j) => j.id === "job-leak")!, tierOf("u-pro-flowright")) === null);
+  const moving = seed.jobPosts.find((j) => j.id === "job-moving-help")!;
+  check("seed: BrightSpark (NONE) may bid on SIMPLE job-moving-help",
+    bidGateReason(moving, tierOf("u-pro-brightspark")) === null);
 }
 
 void main();

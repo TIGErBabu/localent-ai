@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireRole } from "@/lib/session";
-import { db, findJob, findUser, acceptedBid, milestonesForJob, appointmentForJob, privateDetails, milestone1Funded } from "@/lib/store";
+import { db, findJob, findUser, acceptedBid, milestonesForJob, appointmentForJob, privateDetails, milestone1Funded, profileByUserId } from "@/lib/store";
+import { bidGateReason } from "@/lib/phase-c";
 import { canSeeAddress } from "@/lib/policy";
 import { money, fmtDate, fmtDateTime } from "@/lib/utils";
 import { StatusPill } from "@/components/ui";
@@ -18,6 +19,9 @@ export default async function ProJobPage({ params, searchParams }: { params: Pro
   const myBid = db().bids.find((b) => b.jobId === job.id && b.proId === user.id);
   const bid = acceptedBid(job.id);
   const mine = bid?.proId === user.id;
+  // Trust-line gate: a LICENSED gig is verified-pro-only (submitBidAction
+  // enforces it; the form below mirrors it as a disabled state).
+  const gate = bidGateReason(job, profileByUserId(user.id)?.verificationTier);
   if (!mine && job.status !== "OPEN") notFound();
   const milestones = milestonesForJob(job.id);
   const appt = appointmentForJob(job.id);
@@ -41,6 +45,7 @@ export default async function ProJobPage({ params, searchParams }: { params: Pro
         <StatusPill status={job.status} />
       </div>
       {sp.error === "code" && <p className="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">That completion code didn&apos;t match. Ask the customer for the 6-digit code they received when funding.</p>}
+      {sp.error === "verified" && <p className="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">This gig is licensed work — complete verification to bid. <Link href="/dashboard/pro/profile" className="underline">Complete verification</Link></p>}
       {sp.error === "evidence" && <p className="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">Completion needs at least one BEFORE and one AFTER photo first.</p>}
       {sp.done === "requested" && <p className="mt-3 rounded-xl bg-trust-soft px-4 py-3 text-sm font-semibold text-trust">Completion requested — the customer has been asked to confirm. The balance auto-releases after the review window if they don&apos;t respond or dispute.</p>}
       <p className="card mt-4 p-5 text-slate-700">{job.description}</p>
@@ -49,12 +54,19 @@ export default async function ProJobPage({ params, searchParams }: { params: Pro
         <section className="card mt-4 p-5">
           <h3 className="font-bold text-slate-900">Bid on this job</h3>
           <p className="text-sm text-slate-500">Budget {money(job.budgetMinCents)}–{money(job.budgetMaxCents)}. Your price is all-in; the split is calculated by Localent and shown on your bids.</p>
+          {gate ? (
+            <div className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              <p className="font-semibold">{gate}.</p>
+              <p className="mt-1"><Link href="/dashboard/pro/profile" className="font-semibold underline">Complete verification</Link> to bid on licensed work.</p>
+            </div>
+          ) : (
           <form action={submitBidAction} className="mt-3 space-y-2">
             <input type="hidden" name="jobId" value={job.id} />
             <input name="totalDollars" type="number" min="10" required className="input" placeholder="Your total price ($)" aria-label="Bid total" />
             <textarea name="proposal" required rows={3} className="input" placeholder="What is included, warranty, availability…" aria-label="Proposal" />
             <button className="btn-action" type="submit">Submit bid</button>
           </form>
+          )}
         </section>
       )}
       {myBid && <p className="card mt-4 p-5 text-sm text-slate-700">Your bid: <strong>{money(myBid.totalAmountCents)}</strong> — you receive <strong>{money(myBid.netPayoutCents)}</strong> after the {myBid.proCommissionRateBps / 100}% commission · Status <strong>{myBid.status}</strong></p>}

@@ -26,8 +26,16 @@
 //    Completed jobs with no reviews do NOT lift the cap (no average
 //    rating exists yet) — the safe reading of "average rating ≥ 4.0".
 
+//  • Bid gate (trust line, added after Phase C live verification): a
+//    LICENSED gig is verified-pro-only. The badge says "Verified pros
+//    only", so the server must enforce it at bid time — an unverified
+//    pro must never land a PENDING bid on a licensed gig (observed live
+//    2026-11-29: a brand-new tier-NONE pro's $200 bid on an electrical
+//    gig sat PENDING). SIMPLE gigs take bids from any pro, as before,
+//    and JOB/CONTRACT posts are untouched — riskLevel only gates GIG bids.
+
 import { createAcceptedBidInStore } from "./phase-b";
-import type { Bid, JobPost, StoreData, User } from "./types";
+import type { Bid, JobPost, StoreData, User, VerificationTier } from "./types";
 import { money } from "./utils";
 
 export const TRUST_LADDER_CAP_CENTS = 15000; // $150 per take, rung 0
@@ -90,6 +98,17 @@ export function budgetMidpointCents(job: JobPost): number {
 /** Is this post takable at all (before checking who is taking it)? */
 export function canTakeGig(job: JobPost): boolean {
   return job.status === "OPEN" && job.type === "GIG" && job.riskLevel === "SIMPLE";
+}
+
+/** Bid gate for LICENSED gigs: returns the rejection reason, or null when
+ * the pro may bid. The single enforcement point for both bid-submission
+ * paths (submitBidAction + POST /api/jobs/[id]/bids); the bid forms in
+ * the UI mirror the reason as a disabled state, but never replace it. */
+export function bidGateReason(job: JobPost, tier: VerificationTier | null | undefined): string | null {
+  if (job.type === "GIG" && job.riskLevel === "LICENSED" && tier !== "VERIFIED_PRO") {
+    return "This gig is licensed work — complete verification to bid";
+  }
+  return null;
 }
 
 export type TakeEligibility =

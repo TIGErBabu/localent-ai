@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/session";
 import { adapter, db, findJob, notify, profileByUserId } from "@/lib/store";
+import { bidGateReason } from "@/lib/phase-c";
 import { computeSplit, money, nowIso, uid } from "@/lib/utils";
 import { config } from "@/lib/config";
 
@@ -13,6 +14,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const { id } = await params;
   const job = findJob(id);
   if (!job || job.status !== "OPEN") return NextResponse.json({ error: "job not open" }, { status: 404 });
+  // Trust-line gate: a LICENSED gig is verified-pro-only (same rule as
+  // submitBidAction — both bid-submission paths enforce it server-side).
+  const gate = bidGateReason(job, profileByUserId(user.id)?.verificationTier);
+  if (gate) return NextResponse.json({ error: gate }, { status: 403 });
   const body = await req.json().catch(() => null);
   const total = Number(body?.totalAmountCents ?? 0);
   if (!total || total <= 0) return NextResponse.json({ error: "totalAmountCents required" }, { status: 400 });
