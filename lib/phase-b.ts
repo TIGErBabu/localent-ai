@@ -23,17 +23,18 @@
 //  • Package categories are allowlisted (lib/config.ts
 //    SERVICE_PACKAGE_CATEGORIES): simple, predictable jobs only.
 
-import { config, isPackageCategory } from "./config";
+import { config, defaultRiskLevelForCategory, isPackageCategory } from "./config";
 import type {
   Application,
   Bid,
   JobPost,
   JobType,
+  RiskLevel,
   ServicePackage,
   StoreData,
   User,
 } from "./types";
-import { computeSplit, nowIso, roundCoord, uid, GAINESVILLE_CENTER } from "./utils";
+import { computeSplit, nowIso, roundCoord, splitAcrossMilestones, uid, GAINESVILLE_CENTER } from "./utils";
 
 export const JOB_TYPES: JobType[] = ["GIG", "CONTRACT", "JOB"];
 export const JOB_TYPE_LABELS: Record<JobType, string> = {
@@ -55,10 +56,16 @@ export function canBidOnJob(job: JobPost): boolean {
 }
 
 function newMilestones(store: StoreData, job: JobPost, bid: Bid): void {
-  const m1 = Math.round((bid.totalAmountCents * config.milestoneDepositPct) / 100);
+  // M1 is the rounded 30% share, M2 the remainder (total − M1) — via
+  // splitAcrossMilestones, so the two parts always sum exactly to the bid.
+  const split = splitAcrossMilestones(
+    bid.totalAmountCents,
+    Math.round((bid.totalAmountCents * config.milestoneDepositPct) / 100),
+    bid.totalAmountCents - Math.round((bid.totalAmountCents * config.milestoneDepositPct) / 100),
+  );
   store.paymentMilestones.push(
-    { id: uid("ms"), jobId: job.id, bidId: bid.id, seq: 1, label: "Deposit & materials", amountCents: m1, status: "UNFUNDED", paymentIntentId: null, transferId: null, createdAt: nowIso() },
-    { id: uid("ms"), jobId: job.id, bidId: bid.id, seq: 2, label: "Balance on completion", amountCents: bid.totalAmountCents - m1, status: "UNFUNDED", paymentIntentId: null, transferId: null, createdAt: nowIso() },
+    { id: uid("ms"), jobId: job.id, bidId: bid.id, seq: 1, label: "Deposit & materials", amountCents: split.m1, status: "UNFUNDED", paymentIntentId: null, transferId: null, createdAt: nowIso() },
+    { id: uid("ms"), jobId: job.id, bidId: bid.id, seq: 2, label: "Balance on completion", amountCents: split.m2, status: "UNFUNDED", paymentIntentId: null, transferId: null, createdAt: nowIso() },
   );
 }
 
@@ -84,6 +91,22 @@ export function acceptBidInStore(store: StoreData, job: JobPost, bid: Bid): void
   }
   job.status = "ACCEPTED";
   newMilestones(store, job, bid);
+}
+
+/** Create an ACCEPTED bid for a worker at a server-side amount (split from
+ * config rates) and run the shared accept flow — single source of truth
+ * for every path that lands an accepted worker on a job: bid accept,
+ * application accept, package booking, and the Phase C open-gig take. */
+export function createAcceptedBidInStore(
+  store: StoreData,
+  job: JobPost,
+  workerId: string,
+  totalAmountCents: number,
+  proposalText: string,
+): Bid {
+  const bid = newAcceptedBid(store, job, workerId, totalAmountCents, proposalText);
+  acceptBidInStore(store, job, bid);
+  return bid;
 }
 
 // ─── Applications ────────────────────────────────────────────────────────────
@@ -141,8 +164,7 @@ export function acceptApplicationInStore(
   const totalAmountCents =
     application.proposedAmountCents ?? Math.round((job.budgetMinCents + job.budgetMaxCents) / 2);
   if (totalAmountCents <= 0) return { ok: false, error: "no agreed amount for this application" };
-  const bid = newAcceptedBid(store, job, application.talentId, totalAmountCents, application.coverNote);
-  acceptBidInStore(store, job, bid);
+  const bid = createAcceptedBidInStore(store, job, application.talentId, totalAmountCents, application.coverNote);
   for (const a of store.applications.filter((x) => x.jobId === job.id)) {
     a.status = a.id === application.id ? "ACCEPTED" : "DECLINED";
   }
@@ -207,6 +229,10 @@ export function bookPackageInStore(
     locationLat: roundCoord(GAINESVILLE_CENTER.lat + (Math.random() - 0.5) * 0.04),
     locationLng: roundCoord(GAINESVILLE_CENTER.lng + (Math.random() - 0.5) * 0.04),
     locationLabel: `${config.metro} (approx.)`, status: "OPEN", type: "GIG",
+    // Package jobs are ACCEPTED the moment they are created (the owner is
+    // already the worker), so the risk level is inert here — still set it
+    // from the category so the row is honest.
+    riskLevel: defaultRiskLevelForCategory(pkg.category),
     preferredDate: input.preferredDate, matchedProLimit: config.matchedProLimit,
     completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: nowIso(),
   };
@@ -215,7 +241,6 @@ export function bookPackageInStore(
     jobId, streetAddress: input.streetAddress.trim(), unit: input.unit, zip: input.zip.trim(),
     accessNotes: input.accessNotes,
   });
-  const bid = newAcceptedBid(store, job, pkg.ownerId, pkg.fixedPriceCents, `Fixed-price package: ${pkg.title}`);
-  acceptBidInStore(store, job, bid);
+  const bid = createAcceptedBidInStore(store, job, pkg.ownerId, pkg.fixedPriceCents, `Fixed-price package: ${pkg.title}`);
   return { ok: true, job, bid };
 }

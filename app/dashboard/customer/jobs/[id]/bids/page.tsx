@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireRole } from "@/lib/session";
-import { db, findJob, bidsForJob, profileByUserId, proRating } from "@/lib/store";
+import { db, findJob, findUser, bidsForJob, profileByUserId, proRating } from "@/lib/store";
 import { money, fmtDateTime } from "@/lib/utils";
 import { Stars, TierBadge, Empty } from "@/components/ui";
 import { CustomerNav } from "@/components/DashNav";
@@ -12,7 +12,14 @@ export default async function CustomerBidsPage({ params }: { params: Promise<{ i
   const { id } = await params;
   const job = findJob(id);
   if (!job || job.customerId !== user.id) notFound();
-  const bids = bidsForJob(job.id).sort((a, b) => a.totalAmountCents - b.totalAmountCents);
+  const bids = bidsForJob(job.id).sort((a, b) => {
+    // Verified pros sort higher: a Verified Pro bid outranks any other
+    // bid at any price (Phase C — open takers show as community members
+    // below them). Within a tier, cheapest first as before.
+    const tier = (bid: { proId: string }) =>
+      profileByUserId(bid.proId)?.verificationTier === "VERIFIED_PRO" ? 0 : 1;
+    return tier(a) - tier(b) || a.totalAmountCents - b.totalAmountCents;
+  });
   return (
     <div>
       <CustomerNav active="overview" />
@@ -28,8 +35,8 @@ export default async function CustomerBidsPage({ params }: { params: Promise<{ i
             <article key={b.id} className="card p-5">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <p className="font-bold text-slate-900">{profile?.businessName ?? "Localent Pro"}</p>
-                  <div className="mt-1 flex items-center gap-2">{profile && <TierBadge tier={profile.verificationTier} />}<Stars value={rating.avg} count={rating.count} /></div>
+                  <p className="font-bold text-slate-900">{profile?.businessName ?? findUser(b.proId)?.name ?? "Localent Pro"}</p>
+                  <div className="mt-1 flex items-center gap-2">{profile ? <TierBadge tier={profile.verificationTier} /> : <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">Community member</span>}<Stars value={rating.avg} count={rating.count} /></div>
                 </div>
                 <p className="text-2xl font-extrabold text-trust">{money(b.totalAmountCents)}</p>
               </div>

@@ -61,6 +61,12 @@ enum ApplicationStatus {
   DECLINED
 }
 
+// Phase C: risk level on GIG posts (see lib/types.ts RiskLevel).
+enum RiskLevel {
+  SIMPLE
+  LICENSED
+}
+
 enum BidStatus {
   PENDING
   ACCEPTED
@@ -271,6 +277,7 @@ model JobPost {
   locationLabel    String    @map("location_label")
   status           JobStatus @default(OPEN)
   type             JobType   @default(GIG)
+  riskLevel        RiskLevel @default(LICENSED) @map("risk_level") // Phase C: SIMPLE = open to anyone, LICENSED = verified pros only. Existing rows backfill LICENSED (all pro-bid gigs today).
   preferredDate    DateTime? @map("preferred_date") @db.Date
   matchedProLimit  Int       @default(5) @map("matched_pro_limit")
   completionCodeHash String? @map("completion_code_hash")
@@ -290,6 +297,7 @@ model JobPost {
   disputes       Dispute[]
 
   @@index([status, category])
+  @@index([status, type, riskLevel])
   @@map("job_posts")
 }
 

@@ -70,6 +70,7 @@ import type {
   Report,
   ReportStatus,
   Review,
+  RiskLevel,
   Role,
   ServicePackage,
   StoreData,
@@ -581,6 +582,9 @@ export function rowToJobPost(r: Row): JobPost {
     status: str(r, "status") as JobStatus,
     // Pre-Phase-B rows carry no type column value — they are GIG posts.
     type: (str(r, "type") || "GIG") as JobType,
+    // Pre-Phase-C rows carry no risk_level value — they were all pro-bid
+    // gigs, so LICENSED is the safe backfill (same as the migration).
+    riskLevel: (str(r, "riskLevel") || "LICENSED") as RiskLevel,
     preferredDate: dateToDateOnlyOrNull(r.preferredDate),
     matchedProLimit: num(r, "matchedProLimit"),
     // Prisma has no plaintext completionCode column — demo-only field.
@@ -1020,6 +1024,7 @@ export function jobPostToPrisma(e: JobPost, mapId: IdMapper): Payload {
     locationLabel: e.locationLabel,
     status: e.status,
     type: e.type,
+    riskLevel: e.riskLevel,
     preferredDate: dateOnlyToDateOrNull(e.preferredDate),
     matchedProLimit: e.matchedProLimit,
     // NOTE: `completionCode` is intentionally stripped — Prisma has no such

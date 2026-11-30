@@ -4,7 +4,7 @@ import { adapter, db } from "@/lib/store";
 import { categoryLabel, config, talentCategoryOptions } from "@/lib/config";
 import { matchesScope, normalizeSearchText, parseScope, scopeLabel, SEARCH_SCOPES } from "@/lib/utils";
 import { money } from "@/lib/utils";
-import { Empty, JobTypeBadge, StatusPill } from "@/components/ui";
+import { Empty, JobTypeBadge, RiskBadge, StatusPill } from "@/components/ui";
 import { JOB_TYPES } from "@/lib/phase-b";
 import type { JobType } from "@/lib/types";
 
@@ -45,8 +45,9 @@ export default async function JobsBrowsePage({
       <section>
         <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">Browse jobs</h1>
         <p className="mt-1 text-slate-500">
-          Gigs go to verified pros, contracts to pros and talent, and employment-style jobs to talent —
-          every post runs on the same milestone escrow, so your pay is protected either way.
+          Gigs go to verified pros — and simple, low-risk gigs are open to anyone to take in one click.
+          Contracts go to pros and talent, and employment-style jobs to talent — every post runs on the
+          same milestone escrow, so pay is protected either way.
         </p>
       </section>
 
@@ -112,14 +113,15 @@ export default async function JobsBrowsePage({
             <Link key={j.id} href={`/jobs/${j.id}`} className="card group p-5 transition hover:border-trust">
               <div className="flex items-start justify-between gap-3">
                 <p className="font-bold text-slate-900">{j.title}</p>
-                <span className="flex shrink-0 gap-1.5"><JobTypeBadge type={j.type} /><StatusPill status={j.status} /></span>
+                <span className="flex shrink-0 gap-1.5"><JobTypeBadge type={j.type} />{j.type === "GIG" && <RiskBadge riskLevel={j.riskLevel} />}<StatusPill status={j.status} /></span>
               </div>
               <p className="mt-2 line-clamp-2 text-sm text-slate-500">{j.description}</p>
               <p className="mt-3 text-sm text-slate-600">
                 {categoryLabel(j.category)} · {j.locationLabel}
                 <br />Budget {money(j.budgetMinCents)}{j.budgetMinCents !== j.budgetMaxCents ? `–${money(j.budgetMaxCents)}` : ""}
                 {j.type === "JOB" && " · Talent applies with resume"}
-                {j.type === "GIG" && " · Verified pros bid"}
+                {j.type === "GIG" && j.riskLevel === "SIMPLE" && " · Open to anyone — take it in one click"}
+                {j.type === "GIG" && j.riskLevel === "LICENSED" && " · Verified pros bid"}
               </p>
               <span className="mt-3 inline-block text-sm font-semibold text-trust group-hover:underline">
                 View post →

@@ -41,9 +41,14 @@
 //     page showed M1 $31.19 + M2 $72.77 = $103.96 against a $103.95
 //     total (observed live 2026-11-29). The rule is M1 = rounded share,
 //     M2 = total − M1 (lib/utils.ts splitAcrossMilestones).
+//  7. Phase C: open gigs — risk level per GIG post (category default or
+//     poster choice), instant-take at the budget midpoint through the
+//     shared accept path, and the trust ladder ($150 cap for the first 3
+//     completed jobs, lifting at 3 completed + avg ≥ 4.0 + no open
+//     disputes), all enforced server-side in lib/phase-c.ts.
 
 import { PrismaDataAdapter } from "../lib/prisma-adapter";
-import { categoryLabel, talentCategoryOptions } from "../lib/config";
+import { categoryLabel, defaultRiskLevelForCategory, resolveRiskLevelForPost, talentCategoryOptions } from "../lib/config";
 import { computeSplit, milestoneShare, normalizeSearchText, splitAcrossMilestones } from "../lib/utils";
 import { buildSeed } from "../lib/seed";
 import {
@@ -51,6 +56,14 @@ import {
   bookPackageInStore,
   submitApplicationInStore,
 } from "../lib/phase-b";
+import {
+  budgetMidpointCents,
+  computeLadderState,
+  takeEligibility,
+  takeGigInStore,
+  TRUST_LADDER_CAP_CENTS,
+  TRUST_LADDER_JOBS_REQUIRED,
+} from "../lib/phase-c";
 import { matchTalentForJob } from "../lib/store";
 import {
   computeStoreDiff,
@@ -202,7 +215,7 @@ function diffTests() {
     id: "j1", customerId: "u1", title: "Leak", category: "plumbing",
     description: "d", budgetMinCents: 100, budgetMaxCents: 200,
     locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
-    status: "OPEN", type: "GIG", preferredDate: "2026-11-20", matchedProLimit: 5,
+    status: "OPEN", type: "GIG", riskLevel: "LICENSED", preferredDate: "2026-11-20", matchedProLimit: 5,
     completionCode: null, completionCodeHash: null,
     completionRequestedAt: null, createdAt: "2026-11-16T10:00:00.000Z",
   });
@@ -707,7 +720,7 @@ function phaseBDiffTests() {
     id: "j1", customerId: "u1", title: "Hire a dev", category: "software-developer",
     description: "d", budgetMinCents: 400000, budgetMaxCents: 600000,
     locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
-    status: "OPEN", type: "JOB", preferredDate: "2026-12-07", matchedProLimit: 5,
+    status: "OPEN", type: "JOB", riskLevel: "LICENSED", preferredDate: "2026-12-07", matchedProLimit: 5,
     completionCode: null, completionCodeHash: null,
     completionRequestedAt: null, createdAt: "2026-11-16T10:00:00.000Z",
   });
@@ -985,11 +998,228 @@ async function main() {
   phaseBDiffTests();
   phaseBFlowTests();
   milestoneSplitTests();
+  phaseCDiffTests();
+  phaseCFlowTests();
   if (failures > 0) {
     console.error(`\n${failures} check(s) FAILED`);
     process.exit(1);
   }
   console.log("\nAll checks passed.");
+}
+
+// ─── Part 7: Phase C (open gigs — trust line + trust ladder) ───────────────
+
+function phaseCDiffTests() {
+  console.log("Phase C diff (riskLevel on jobPosts):");
+  const base: StoreData = emptyStoreData();
+  base.users.push({
+    id: "u1", email: "a@test.dev", passwordHash: "h", role: "CUSTOMER",
+    name: "A", phoneNumber: null, phoneVerified: false,
+    createdAt: "2026-11-16T10:00:00.000Z",
+  });
+  base.jobPosts.push({
+    id: "j1", customerId: "u1", title: "Move boxes", category: "moving",
+    description: "d", budgetMinCents: 8000, budgetMaxCents: 14000,
+    locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
+    status: "OPEN", type: "GIG", riskLevel: "LICENSED", preferredDate: "2026-12-03", matchedProLimit: 5,
+    completionCode: null, completionCodeHash: null,
+    completionRequestedAt: null, createdAt: "2026-11-16T10:00:00.000Z",
+  });
+  const totalOps = (d: ReturnType<typeof computeStoreDiff>) =>
+    Object.values(d).reduce(
+      (n, t) => n + t.upserts.length + t.deleteIds.length,
+      0,
+    );
+
+  const opened = structuredClone(base);
+  opened.jobPosts[0].riskLevel = "SIMPLE";
+  const d1 = computeStoreDiff(base, opened);
+  check(
+    "risk level flip LICENSED→SIMPLE → exactly one upsert in jobPosts",
+    d1.jobPosts.upserts.length === 1 && totalOps(d1) === 1,
+  );
+}
+
+// Synthetic store with one talent who has `jobs` completed jobs, each
+// reviewed at `rating` (null = no reviews at all), optionally with an
+// open dispute on one of them. Used to pin the ladder lift rule.
+function ladderStore(jobs: number, rating: number | null, openDispute: boolean): StoreData {
+  const store = emptyStoreData();
+  store.users.push(
+    { id: "u-cust", email: "c@test.dev", passwordHash: "h", role: "CUSTOMER", name: "C", phoneNumber: null, phoneVerified: false, createdAt: ISO },
+    { id: "u-talent", email: "t@test.dev", passwordHash: "h", role: "TALENT", name: "T", phoneNumber: null, phoneVerified: false, createdAt: ISO },
+  );
+  for (let i = 0; i < jobs; i++) {
+    const jobId = `job-done-${i}`;
+    store.jobPosts.push({
+      id: jobId, customerId: "u-cust", title: `Done job ${i}`, category: "moving",
+      description: "d", budgetMinCents: 8000, budgetMaxCents: 14000,
+      locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
+      status: "COMPLETED", type: "GIG", riskLevel: "SIMPLE", preferredDate: null, matchedProLimit: 5,
+      completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: ISO,
+    });
+    store.bids.push({
+      id: `bid-done-${i}`, jobId, proId: "u-talent", totalAmountCents: 11000,
+      proCommissionRateBps: 1000, proCommissionCents: 1100,
+      customerFeeRateBps: 500, customerFeeCents: 550, netPayoutCents: 9900,
+      proposalText: "took it", status: "ACCEPTED",
+      expiresAt: "2026-11-18T10:00:00.000Z", createdAt: ISO,
+    });
+    if (rating !== null) {
+      store.reviews.push({
+        id: `rev-done-${i}`, jobId, customerId: "u-cust", proId: "u-talent",
+        ratingValue: rating, reviewText: "fine", createdAt: ISO,
+      });
+    }
+  }
+  if (openDispute && jobs > 0) {
+    store.disputes.push({
+      id: "disp-open", jobId: "job-done-0", openedBy: "u-cust",
+      reason: "unresolved", status: "OPEN", resolution: null, createdAt: ISO, resolvedAt: null,
+    });
+  }
+  return store;
+}
+
+function phaseCFlowTests() {
+  console.log("Phase C flows (seed store + ladder stores):");
+
+  // Risk resolution: category default, poster choice, safe fallback.
+  check("moving defaults SIMPLE", defaultRiskLevelForCategory("moving") === "SIMPLE");
+  check("gardening (yard work) defaults SIMPLE", defaultRiskLevelForCategory("gardening") === "SIMPLE");
+  check("cleaning defaults SIMPLE", defaultRiskLevelForCategory("cleaning") === "SIMPLE");
+  check("errands defaults SIMPLE", defaultRiskLevelForCategory("errands") === "SIMPLE");
+  check("electrical defaults LICENSED", defaultRiskLevelForCategory("electrical") === "LICENSED");
+  check("gas/HVAC/roofing default LICENSED",
+    defaultRiskLevelForCategory("gas") === "LICENSED" &&
+      defaultRiskLevelForCategory("hvac") === "LICENSED" &&
+      defaultRiskLevelForCategory("roofing") === "LICENSED");
+  check("plumbing with no choice defaults LICENSED (safe)", defaultRiskLevelForCategory("plumbing") === "LICENSED");
+  check("unknown category defaults LICENSED (opt-in openness)",
+    defaultRiskLevelForCategory("software-developer") === "LICENSED");
+  check("plumbing poster pick SIMPLE honoured", resolveRiskLevelForPost("plumbing", "SIMPLE") === "SIMPLE");
+  check("plumbing poster pick LICENSED honoured", resolveRiskLevelForPost("plumbing", "LICENSED") === "LICENSED");
+  check("handyman poster pick SIMPLE honoured", resolveRiskLevelForPost("handyman", "SIMPLE") === "SIMPLE");
+  check("choice ignored for non-choice categories (electrical stays LICENSED even if SIMPLE posted)",
+    resolveRiskLevelForPost("electrical", "SIMPLE") === "LICENSED");
+  check("choice ignored for open categories (moving stays SIMPLE even if LICENSED posted)",
+    resolveRiskLevelForPost("moving", "LICENSED") === "SIMPLE");
+
+  // Seed rows: pre-existing gigs backfill LICENSED; the two new demo
+  // gigs are SIMPLE and OPEN.
+  const store = buildSeed();
+  const moving = store.jobPosts.find((j) => j.id === "job-moving-help")!;
+  const deepClean = store.jobPosts.find((j) => j.id === "job-deep-clean")!;
+  check("demo SIMPLE gig seeded (moving, OPEN)", moving.riskLevel === "SIMPLE" && moving.status === "OPEN" && moving.type === "GIG");
+  check("demo SIMPLE gig above the cap seeded (cleaning, OPEN)", deepClean.riskLevel === "SIMPLE" && deepClean.status === "OPEN");
+  check("all pre-existing seed gigs backfill LICENSED",
+    store.jobPosts.filter((j) => j.id !== "job-moving-help" && j.id !== "job-deep-clean" && j.type === "GIG").every((j) => j.riskLevel === "LICENSED"));
+  check("moving midpoint is $110 (inside the $150 cap)", budgetMidpointCents(moving) === 11000, `$${budgetMidpointCents(moving) / 100}`);
+  check("deep-clean midpoint is $220 (above the $150 cap)", budgetMidpointCents(deepClean) === 22000, `$${budgetMidpointCents(deepClean) / 100}`);
+
+  const talentDev = store.users.find((u) => u.id === "u-talent-dev")!;
+  const talentData = store.users.find((u) => u.id === "u-talent-data")!;
+  const pro = store.users.find((u) => u.id === "u-pro-flowright")!;
+
+  // Ladder state for a brand-new taker: 0 completed, cap $150.
+  const fresh = computeLadderState(store, talentDev.id);
+  check("new taker: 0 completed, cap $150, not lifted",
+    fresh.completedJobs === 0 && fresh.capCents === TRUST_LADDER_CAP_CENTS && !fresh.lifted,
+    JSON.stringify(fresh));
+
+  // New taker is BLOCKED from the $220 gig (midpoint above the cap).
+  const blocked = takeGigInStore(store, deepClean, talentDev);
+  check("new taker blocked from a gig above the $150 cap", !blocked.ok && blocked.error.includes("cap"), blocked.ok ? "took it" : blocked.error);
+  check("blocked take leaves the gig OPEN with no bid",
+    deepClean.status === "OPEN" && !store.bids.some((b) => b.jobId === deepClean.id));
+  const blockedEligibility = takeEligibility(store, deepClean, talentDev);
+  check("eligibility check agrees: not ok, cap $150",
+    !blockedEligibility.ok && blockedEligibility.ladder.capCents === TRUST_LADDER_CAP_CENTS);
+
+  // New taker TAKES the $110 moving gig: ACCEPTED bid at the midpoint
+  // with the 10/5 split and exact 30/70 milestones — the shared accept path.
+  const taken = takeGigInStore(store, moving, talentDev);
+  check("new taker takes the $110 SIMPLE gig", taken.ok, taken.ok ? "" : taken.error);
+  if (taken.ok) {
+    const bid = taken.bid;
+    check(
+      "accepted bid at the $110 midpoint with the 10/5 split",
+      bid.status === "ACCEPTED" && bid.totalAmountCents === 11000 &&
+        bid.proCommissionCents === 1100 && bid.customerFeeCents === 550 &&
+        bid.netPayoutCents === 9900 && bid.proId === talentDev.id,
+      `total=${bid.totalAmountCents} commission=${bid.proCommissionCents} fee=${bid.customerFeeCents} net=${bid.netPayoutCents}`,
+    );
+    const ms = store.paymentMilestones.filter((m) => m.jobId === moving.id).sort((a, b) => a.seq - b.seq);
+    check(
+      "take milestones are exact 30/70 ($33.00 / $77.00)",
+      ms.length === 2 && ms[0].amountCents === 3300 && ms[1].amountCents === 7700 && ms[0].amountCents + ms[1].amountCents === 11000,
+      `got ${ms.map((m) => m.amountCents).join("/")}`,
+    );
+    check("taken gig is ACCEPTED", moving.status === "ACCEPTED");
+    check("take price equals the budget midpoint", taken.totalAmountCents === budgetMidpointCents(moving));
+  }
+
+  // Taking the same (now closed) gig again is refused.
+  const again = takeGigInStore(store, moving, talentData);
+  check("re-take on a closed gig is refused", !again.ok && again.error.includes("no longer open"));
+
+  // LICENSED gig rejects a talent take server-side.
+  const leak = store.jobPosts.find((j) => j.id === "job-leak")!;
+  check("seed leak gig is LICENSED + OPEN", leak.riskLevel === "LICENSED" && leak.status === "OPEN");
+  const licensedTake = takeGigInStore(store, leak, talentData);
+  check("LICENSED gig rejects a talent take server-side",
+    !licensedTake.ok && licensedTake.error.includes("licensed work"),
+    licensedTake.ok ? "took it" : licensedTake.error);
+  check("rejected LICENSED take leaves the gig OPEN with no talent bid",
+    leak.status === "OPEN" && !store.bids.some((b) => b.jobId === leak.id && b.proId === talentData.id));
+
+  // A PRO cannot take a gig either (takes are talent-only).
+  const proTake = takeGigInStore(store, deepClean, pro);
+  check("a PRO cannot take an open gig", !proTake.ok && proTake.error.includes("only talent accounts"));
+
+  // A JOB post cannot be taken (applications only).
+  const jobPost = store.jobPosts.find((j) => j.id === "job-dev-hire")!;
+  const jobTake = takeGigInStore(store, jobPost, talentData);
+  check("a JOB post cannot be taken", !jobTake.ok);
+
+  // Ladder lift rule, pinned on synthetic stores:
+  // 3 completed + avg 5.0 + no disputes → lifted, cap null.
+  const lifted = computeLadderState(ladderStore(3, 5, false), "u-talent");
+  check("3 completed + 5.0★ + no disputes → cap lifted",
+    lifted.lifted && lifted.capCents === null && lifted.completedJobs === 3 && lifted.avgRating === 5,
+    JSON.stringify(lifted));
+  // A lifted taker CAN take the $220 gig.
+  const liftedStore = ladderStore(3, 5, false);
+  const liftedTalent = liftedStore.users.find((u) => u.id === "u-talent")!;
+  const liftedJob: (typeof liftedStore.jobPosts)[number] = {
+    id: "job-big", customerId: "u-cust", title: "Big clean", category: "cleaning",
+    description: "d", budgetMinCents: 18000, budgetMaxCents: 26000,
+    locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
+    status: "OPEN", type: "GIG", riskLevel: "SIMPLE", preferredDate: null, matchedProLimit: 5,
+    completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: ISO,
+  };
+  liftedStore.jobPosts.push(liftedJob);
+  const liftedTake = takeGigInStore(liftedStore, liftedJob, liftedTalent);
+  check("lifted taker takes the $220 gig at the midpoint", liftedTake.ok && liftedTake.totalAmountCents === 22000,
+    liftedTake.ok ? "" : liftedTake.error);
+  // 3 completed but avg 3.0 → NOT lifted.
+  const lowRated = computeLadderState(ladderStore(3, 3, false), "u-talent");
+  check("3 completed + 3.0★ → cap stays", !lowRated.lifted && lowRated.capCents === TRUST_LADDER_CAP_CENTS, JSON.stringify(lowRated));
+  // 3 completed + 5.0★ but an OPEN dispute → NOT lifted.
+  const disputed = computeLadderState(ladderStore(3, 5, true), "u-talent");
+  check("3 completed + 5.0★ + open dispute → cap stays", !disputed.lifted && disputed.capCents === TRUST_LADDER_CAP_CENTS, JSON.stringify(disputed));
+  // 3 completed but NO reviews → NOT lifted (no average exists yet).
+  const unreviewed = computeLadderState(ladderStore(3, null, false), "u-talent");
+  check("3 completed + no reviews → cap stays", !unreviewed.lifted && unreviewed.capCents === TRUST_LADDER_CAP_CENTS, JSON.stringify(unreviewed));
+  // 2 completed + 5.0★ → NOT lifted (needs 3).
+  const twoJobs = computeLadderState(ladderStore(2, 5, false), "u-talent");
+  check("2 completed + 5.0★ → cap stays", !twoJobs.lifted && twoJobs.completedJobs === 2, JSON.stringify(twoJobs));
+  // Exactly at the boundary: avg 4.0 lifts.
+  const boundary = computeLadderState(ladderStore(3, 4, false), "u-talent");
+  check("3 completed + exactly 4.0★ → cap lifted", boundary.lifted && boundary.capCents === null, JSON.stringify(boundary));
+  // Ladder constants are the brief's defaults.
+  check("ladder constants: $150 cap, 3 jobs to lift",
+    TRUST_LADDER_CAP_CENTS === 15000 && TRUST_LADDER_JOBS_REQUIRED === 3);
 }
 
 void main();

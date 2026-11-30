@@ -1,21 +1,22 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getSessionUser } from "@/lib/session";
-import { adapter, findJob, findUser, acceptedBid, applicationsForJob, applicationForJobTalent, bidsForJob, milestonesForJob, talentProfileByUserId, milestone1Funded } from "@/lib/store";
+import { adapter, db, findJob, findUser, acceptedBid, applicationsForJob, applicationForJobTalent, bidsForJob, milestonesForJob, talentProfileByUserId, milestone1Funded, proRating, profileByUserId } from "@/lib/store";
 import { canApplyToJob, canBidOnJob } from "@/lib/phase-b";
+import { budgetMidpointCents, takeEligibility } from "@/lib/phase-c";
 import { canChat, canSeeAddress, isJobCustomer, isJobPro } from "@/lib/policy";
 import { categoryLabel } from "@/lib/config";
 import { money, fmtDate } from "@/lib/utils";
-import { Empty, JobTypeBadge, StatusPill } from "@/components/ui";
+import { Empty, JobTypeBadge, RiskBadge, Stars, StatusPill, TierBadge } from "@/components/ui";
 import Chat from "@/components/Chat";
-import { acceptApplicationAction, declineApplicationAction, shortlistApplicationAction, submitApplicationAction, checkInAction, addEvidenceAction, requestCompletionAction } from "@/app/actions";
+import { acceptApplicationAction, declineApplicationAction, shortlistApplicationAction, submitApplicationAction, takeGigAction, checkInAction, addEvidenceAction, requestCompletionAction } from "@/app/actions";
 
 export default async function JobDetailPage({
   params,
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ applied?: string; apply?: string; error?: string; done?: string }>;
+  searchParams: Promise<{ applied?: string; apply?: string; error?: string; done?: string; taken?: string; take?: string }>;
 }) {
   const { id } = await params;
   const sp = await searchParams;
@@ -37,6 +38,14 @@ export default async function JobDetailPage({
   const funded = milestone1Funded(job.id);
   const canApply = canApplyToJob(job);
   const canBid = canBidOnJob(job);
+  // Phase C: open-gig take eligibility for this viewer (talent only).
+  // The server action re-checks this — the button state here is display only.
+  const take = user?.role === "TALENT" ? takeEligibility(db(), job, user) : null;
+  const takeLadder = take?.ladder ?? null;
+  const takeAmount = job.type === "GIG" ? budgetMidpointCents(job) : 0;
+  const workerUser = bid ? findUser(bid.proId) : undefined;
+  const workerProfile = bid ? profileByUserId(bid.proId) : undefined;
+  const workerRating = bid ? proRating(bid.proId) : { avg: 0, count: 0 };
 
   return (
     <div className="space-y-6">
@@ -50,7 +59,7 @@ export default async function JobDetailPage({
               {job.preferredDate ? ` · Preferred ${fmtDate(job.preferredDate)}` : ""}
             </p>
           </div>
-          <span className="flex gap-1.5"><JobTypeBadge type={job.type} /><StatusPill status={job.status} /></span>
+          <span className="flex gap-1.5"><JobTypeBadge type={job.type} />{job.type === "GIG" && <RiskBadge riskLevel={job.riskLevel} />}<StatusPill status={job.status} /></span>
         </div>
       </div>
 
@@ -60,6 +69,11 @@ export default async function JobDetailPage({
       {sp.error === "code" && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">That completion code didn&rsquo;t match. Ask the customer for the code again — it only releases escrow when it matches.</p>}
       {sp.error === "evidence" && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">Add a before photo and an after photo before requesting completion.</p>}
       {sp.done === "requested" && <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">Completion requested — the customer confirms and the balance is released.</p>}
+      {sp.taken === "1" && <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">You took this gig at {money(takeAmount)}. The employer has been notified — they fund the deposit next, and you can check in on site once it&rsquo;s funded.</p>}
+      {sp.take === "cap" && <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">This gig pays more than your current new-taker cap ($150). Complete 3 jobs with an average rating of 4.0 or higher and the cap lifts — see your trust ladder on your dashboard.</p>}
+      {sp.take === "licensed" && <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">This gig is licensed work — verified pros only, so talent accounts can&rsquo;t take it.</p>}
+      {sp.take === "closed" && <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">This post is no longer open — someone already took it or it was closed.</p>}
+      {sp.take === "error" && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">That take couldn&rsquo;t go through. Check the reason on this page and try again.</p>}
 
       <p className="card p-5 text-slate-700">{job.description}</p>
 
@@ -69,12 +83,16 @@ export default async function JobDetailPage({
           Budget {money(job.budgetMinCents)}{job.budgetMinCents !== job.budgetMaxCents ? `–${money(job.budgetMaxCents)}` : ""}
           {job.type === "JOB" && " · Employment-style post — talent applies with their profile and resume."}
           {job.type === "CONTRACT" && " · Multi-week / retainer-style — pros bid and talent may apply."}
-          {job.type === "GIG" && " · One-off task — verified pros bid."}
+          {job.type === "GIG" && job.riskLevel === "SIMPLE" && " · One-off task — open to anyone, take it at the budget midpoint."}
+          {job.type === "GIG" && job.riskLevel === "LICENSED" && " · One-off task — verified pros bid."}
           <br />Paid through milestone escrow: 30% deposit, then the balance on completion. Your money is only released when the work is confirmed done.
         </p>
         {bid && (
           <p className="mt-2 text-sm text-slate-600">
             Accepted: {money(bid.totalAmountCents)} — worker receives {money(bid.netPayoutCents)} after the {bid.proCommissionRateBps / 100}% commission. Service fee: {money(bid.customerFeeCents)}.
+            <br />Taken by <span className="font-semibold text-slate-800">{workerUser?.name ?? "Localent worker"}</span>{" "}
+            {workerProfile ? <TierBadge tier={workerProfile.verificationTier} /> : <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">Community member</span>}{" "}
+            <Stars value={workerRating.avg} count={workerRating.count} />
           </p>
         )}
         {milestones.length > 0 && (
@@ -124,6 +142,58 @@ export default async function JobDetailPage({
               </p>
               <button type="submit" className="btn-action">Send application</button>
             </form>
+          )}
+        </section>
+      )}
+
+      {/* ── Talent: take an open gig (pros use the bid section below) ──── */}
+      {job.type === "GIG" && job.status === "OPEN" && !isOwner && !isWorker && user?.role !== "PRO" && (
+        <section className="card p-5" id="take">
+          <h2 className="font-bold text-slate-900">Take this gig</h2>
+          {!user ? (
+            <p className="mt-2 text-sm text-slate-600">
+              {job.riskLevel === "SIMPLE" ? (
+                <><Link href="/login" className="font-semibold text-trust">Log in</Link> as talent to take this gig in one click — or <Link href="/register/talent" className="font-semibold text-trust">create a free talent profile</Link> first.</>
+              ) : (
+                <>This gig is licensed work — <Link href="/login" className="font-semibold text-trust">log in</Link> as a verified pro to bid on it.</>
+              )}
+            </p>
+          ) : user.role !== "TALENT" ? (
+            <p className="mt-2 text-sm text-slate-600">
+              {job.riskLevel === "SIMPLE"
+                ? "This gig is open to anyone with a talent account. Pros can also bid on it from their leads page."
+                : "This gig is licensed work — verified pros bid on it from their leads page."}
+            </p>
+          ) : job.riskLevel === "LICENSED" ? (
+            <div className="mt-2">
+              <p className="text-sm text-slate-600">This gig is licensed work — <strong className="text-slate-800">verified pros only</strong>. Talent accounts can&rsquo;t take it, but you can browse other open gigs.</p>
+              <button className="btn-ghost mt-3 cursor-not-allowed opacity-50" type="button" disabled>Take this job — verified pros only</button>
+            </div>
+          ) : take?.ok ? (
+            <div className="mt-2">
+              <p className="text-sm text-slate-600">
+                Open to anyone — taking it now books you at the budget midpoint of <strong className="text-slate-800">{money(takeAmount)}</strong>. The employer is notified and funds the 30% deposit next; escrow starts only then, and they can still cancel before funding.
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Your trust ladder: {take.ladder.completedJobs} completed job{take.ladder.completedJobs === 1 ? "" : "s"}
+                {take.ladder.reviewCount > 0 ? ` · ${take.ladder.avgRating.toFixed(1)}★ from ${take.ladder.reviewCount} review${take.ladder.reviewCount === 1 ? "" : "s"}` : " · no reviews yet"}
+                {take.ladder.capCents !== null ? ` · current cap ${money(take.ladder.capCents)} (lifts at 3 completed jobs, 4.0★+, no open disputes)` : " · cap lifted — no limit on takes"}.
+              </p>
+              <form action={takeGigAction} className="mt-3">
+                <input type="hidden" name="jobId" value={job.id} />
+                <button type="submit" className="btn-action">Take this job — {money(takeAmount)}</button>
+              </form>
+            </div>
+          ) : (
+            <div className="mt-2">
+              <p className="text-sm text-slate-600">{take?.error ?? "You can’t take this gig right now."}</p>
+              <p className="mt-1 text-xs text-slate-500">
+                Your trust ladder: {takeLadder?.completedJobs ?? 0} completed job{(takeLadder?.completedJobs ?? 0) === 1 ? "" : "s"}
+                {takeLadder?.reviewCount ? ` · ${takeLadder.avgRating.toFixed(1)}★ from ${takeLadder.reviewCount} review${takeLadder.reviewCount === 1 ? "" : "s"}` : " · no reviews yet"}
+                {takeLadder && takeLadder.capCents !== null ? ` · current cap ${money(takeLadder.capCents)} (lifts at 3 completed jobs, 4.0★+, no open disputes)` : " · cap lifted — no limit on takes"}.
+              </p>
+              <button className="btn-ghost mt-3 cursor-not-allowed opacity-50" type="button" disabled title={take?.error}>Take this job — {money(takeAmount)}</button>
+            </div>
           )}
         </section>
       )}

@@ -1,4 +1,4 @@
-import type { JobStatus, JobType, VerificationTier } from "@/lib/types";
+import type { JobStatus, JobType, RiskLevel, VerificationTier } from "@/lib/types";
 
 export function Stars({ value, count }: { value: number; count?: number }) {
   if (!count) return <span className="text-sm text-slate-500">New on Localent</span>;
@@ -38,6 +38,16 @@ const JOB_TYPE_STYLES: Record<JobType, string> = {
 };
 export function JobTypeBadge({ type }: { type: JobType }) {
   return <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${JOB_TYPE_STYLES[type]}`}>{type === "GIG" ? "Gig" : type === "CONTRACT" ? "Contract" : "Job"}</span>;
+}
+// Phase C: who can take a GIG post — open to anyone (SIMPLE) or verified
+// pros only (LICENSED). Shown on GIG posts only; other post types don't
+// use the risk level.
+export function RiskBadge({ riskLevel }: { riskLevel: RiskLevel }) {
+  return riskLevel === "SIMPLE" ? (
+    <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">Open to anyone</span>
+  ) : (
+    <span className="inline-flex rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-600">Verified pros only</span>
+  );
 }
 export function Empty({ title, body }: { title: string; body: string }) {
   return (

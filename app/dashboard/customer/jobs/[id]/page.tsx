@@ -1,10 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireRole } from "@/lib/session";
-import { db, findJob, acceptedBid, bidsForJob, milestonesForJob, appointmentForJob, privateDetails, proName, milestone1Funded, applicationsForJob, findUser, talentProfileByUserId } from "@/lib/store";
+import { db, findJob, acceptedBid, bidsForJob, milestonesForJob, appointmentForJob, privateDetails, proName, milestone1Funded, applicationsForJob, findUser, talentProfileByUserId, proRating } from "@/lib/store";
 import { money, fmtDate, fmtDateTime } from "@/lib/utils";
 import { config } from "@/lib/config";
-import { StatusPill, TierBadge, JobTypeBadge } from "@/components/ui";
+import { StatusPill, TierBadge, JobTypeBadge, RiskBadge, Stars } from "@/components/ui";
 import { CustomerNav } from "@/components/DashNav";
 import Chat from "@/components/Chat";
 import { decideChangeOrderAction, confirmCompletionAction, openDisputeAction } from "@/app/actions";
@@ -35,7 +35,7 @@ export default async function CustomerJobPage({ params, searchParams }: { params
           <h1 className="text-2xl font-extrabold text-slate-900">{job.title}</h1>
           <p className="mt-1 text-sm text-slate-500">{job.locationLabel} · Posted {fmtDate(job.createdAt)} · Preferred {fmtDate(job.preferredDate)}</p>
         </div>
-        <span className="flex gap-1.5"><JobTypeBadge type={job.type} /><StatusPill status={job.status} /></span>
+        <span className="flex gap-1.5"><JobTypeBadge type={job.type} />{job.type === "GIG" && <RiskBadge riskLevel={job.riskLevel} />}<StatusPill status={job.status} /></span>
       </div>
       {sp.error === "confirm" && <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">We couldn&rsquo;t load this job to confirm completion, so <strong>nothing was released</strong>. Please reload the page and try again.</p>}
       {sp.error === "release" && <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">The release couldn&rsquo;t be completed — any milestone still shown as <strong>HELD</strong> below is still in escrow. This can happen while payments are still clearing. Check the milestone statuses below and try confirming again.</p>}
@@ -64,8 +64,11 @@ export default async function CustomerJobPage({ params, searchParams }: { params
           {bid && (
             <p className="mt-3 text-sm text-slate-600">
               Accepted bid {money(bid.totalAmountCents)} from <span className="font-semibold">{proName(bid.proId)}</span>
-              {proProfile && <> <TierBadge tier={proProfile.verificationTier} /></>}
-              <br />Pro receives {money(bid.netPayoutCents)} after the {bid.proCommissionRateBps / 100}% platform commission. Your service fee: {money(bid.customerFeeCents)} total, charged proportionally per milestone.
+              {proProfile ? <> <TierBadge tier={proProfile.verificationTier} /></> : (
+                <> <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">Community member</span>{" "}
+                <Stars value={proRating(bid.proId).avg} count={proRating(bid.proId).count} /></>
+              )}
+              <br />Worker receives {money(bid.netPayoutCents)} after the {bid.proCommissionRateBps / 100}% platform commission. Your service fee: {money(bid.customerFeeCents)} total, charged proportionally per milestone.
             </p>
           )}
           {funded && job.completionCode && job.status !== "COMPLETED" && (

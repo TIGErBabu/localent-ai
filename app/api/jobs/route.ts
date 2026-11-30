@@ -4,7 +4,7 @@ import { adapter, db, matchProsForJob, matchTalentForJob, notify } from "@/lib/s
 import { canViewJob } from "@/lib/policy";
 import { parseJobType } from "@/lib/phase-b";
 import { nowIso, roundCoord, uid } from "@/lib/utils";
-import { config } from "@/lib/config";
+import { config, resolveRiskLevelForPost } from "@/lib/config";
 
 // GET /api/jobs?category=plumbing — OPEN jobs are public in approximate form;
 // anything else requires a session and passes the resource policy (blueprint 4.3).
@@ -29,18 +29,20 @@ export async function POST(req: NextRequest) {
   if (!body?.title || !body?.category || !body?.streetAddress) return NextResponse.json({ error: "title, category, streetAddress required" }, { status: 400 });
   const jobId = uid("job");
   const type = parseJobType(body?.type);
+  const riskLevel = resolveRiskLevelForPost(String(body.category), body?.riskLevel);
   const job = {
     id: jobId, customerId: user.id, title: String(body.title), category: String(body.category),
     description: String(body.description ?? ""), budgetMinCents: Number(body.budgetMinCents ?? 0), budgetMaxCents: Number(body.budgetMaxCents ?? 0),
     locationLat: roundCoord(29.6516), locationLng: roundCoord(-82.3248), locationLabel: `${config.metro} (approx.)`,
-    status: "OPEN" as const, type, preferredDate: body.preferredDate ?? null, matchedProLimit: config.matchedProLimit,
+    status: "OPEN" as const, type, riskLevel, preferredDate: body.preferredDate ?? null, matchedProLimit: config.matchedProLimit,
     completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: nowIso(),
   };
   db().jobPosts.push(job);
   db().jobPrivateDetails.push({ jobId, streetAddress: String(body.streetAddress), unit: body.unit ?? null, zip: String(body.zip ?? ""), accessNotes: body.accessNotes ?? null });
   const matched = type !== "JOB" ? matchProsForJob(job) : [];
   for (const m of matched) notify(m.profile.userId, "NEW_LEAD", `New ${job.category} lead near ${job.locationLabel}: ${job.title}`, jobId);
-  const matchedTalent = type !== "GIG" ? matchTalentForJob(job) : [];
+  // Phase C: SIMPLE gigs are open to anyone — matched talent are alerted too.
+  const matchedTalent = type !== "GIG" || riskLevel === "SIMPLE" ? matchTalentForJob(job) : [];
   for (const m of matchedTalent) notify(m.profile.userId, "NEW_LEAD", `New ${job.category} post near ${job.locationLabel}: ${job.title}`, jobId);
   try {
     await adapter.flush();

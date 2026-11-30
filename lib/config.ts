@@ -135,6 +135,48 @@ export function talentCategoryOptions(profiles: { categories: string[] }[]): { s
   return out;
 }
 
+// ─── Risk level on GIG posts (Phase C) ──────────────────────────────────────
+// The trust line, decided Nov 29: low-risk work is open to anyone,
+// licensed/risky work stays verified-pro-only. The level lives on the
+// post, not just the category — the boss's own example is a clogged
+// bathroom (plumbing) a non-pro can take, while plumbing inside walls
+// stays pro-only. So:
+//  • OPEN categories default SIMPLE: moving, yard work (gardening),
+//    cleaning, chores, errands — worst case a sloppy job.
+//  • LICENSED categories default LICENSED: electrical, gas, HVAC, roofing.
+//  • CHOICE categories (plumbing, handyman): the poster picks at post
+//    time — "Simple fix (open to anyone)" vs "Licensed work (verified
+//    pros only)". With no choice given (e.g. the API), LICENSED — the
+//    safe default, matching every pre-Phase-C gig.
+//  • Anything else (tech roles, unknown slugs): LICENSED. Openness is
+//    opt-in, never accidental. Enforced server-side in lib/phase-c.ts.
+import type { RiskLevel } from "./types";
+export const OPEN_RISK_CATEGORIES: string[] = ["moving", "gardening", "cleaning", "errands", "chores"];
+export const LICENSED_RISK_CATEGORIES: string[] = ["electrical", "gas", "hvac", "roofing"];
+export const RISK_CHOICE_CATEGORIES: string[] = ["plumbing", "handyman"];
+export function isRiskChoiceCategory(slug: string): boolean {
+  return RISK_CHOICE_CATEGORIES.includes(slug);
+}
+export function defaultRiskLevelForCategory(slug: string): RiskLevel {
+  if (OPEN_RISK_CATEGORIES.includes(slug)) return "SIMPLE";
+  if (LICENSED_RISK_CATEGORIES.includes(slug)) return "LICENSED";
+  if (RISK_CHOICE_CATEGORIES.includes(slug)) return "LICENSED";
+  return "LICENSED";
+}
+export function parseRiskLevel(raw: string | undefined | null): RiskLevel | null {
+  return raw === "SIMPLE" || raw === "LICENSED" ? raw : null;
+}
+/** Resolve the risk level for a new post: choice categories honour the
+ * poster's pick; every other category follows the category. */
+export function resolveRiskLevelForPost(category: string, rawChoice: string | undefined | null): RiskLevel {
+  if (isRiskChoiceCategory(category)) return parseRiskLevel(rawChoice) ?? "LICENSED";
+  return defaultRiskLevelForCategory(category);
+}
+export const RISK_LEVEL_LABELS: Record<RiskLevel, string> = {
+  SIMPLE: "Open to anyone",
+  LICENSED: "Verified pros only",
+};
+
 // ─── Fixed-price packages (Phase B) ─────────────────────────────────────────
 // Packages are for SIMPLE, PREDICTABLE jobs only — a customer books at a
 // fixed price sight unseen, so the work must be scopeable from a title.

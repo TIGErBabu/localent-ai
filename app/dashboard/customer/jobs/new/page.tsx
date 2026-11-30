@@ -21,6 +21,20 @@ export default async function NewJobPage() {
           </select>
           <p className="mt-1 text-xs text-slate-500">Gigs go to verified pros. Jobs go to talent accounts. Contracts go to both. Every type runs on the same milestone escrow.</p>
         </div>
+        <fieldset className="rounded-xl border border-slate-200 p-4">
+          <legend className="px-1 text-sm font-bold text-slate-700">Who can take this gig?</legend>
+          <p className="mb-3 text-xs text-slate-500">For plumbing and handyman gigs, you choose. For other categories the level follows the category — moving, yard work, cleaning, chores and errands are open to anyone; electrical, gas, HVAC and roofing stay verified-pro-only. Non-gig posts ignore this.</p>
+          <div className="space-y-2 text-sm text-slate-700">
+            <label className="flex items-start gap-2">
+              <input type="radio" name="riskLevel" value="SIMPLE" className="mt-1" />
+              <span><strong className="text-slate-900">Simple fix — open to anyone.</strong> Any talent account can take it in one click at the budget midpoint. New takers are capped at $150 until they earn 3 completed jobs at 4.0★+.</span>
+            </label>
+            <label className="flex items-start gap-2">
+              <input type="radio" name="riskLevel" value="LICENSED" defaultChecked className="mt-1" />
+              <span><strong className="text-slate-900">Licensed work — verified pros only.</strong> The safe default: only verified pros bid, as before.</span>
+            </label>
+          </div>
+        </fieldset>
         <div className="grid gap-4 sm:grid-cols-2">
           <div><label className="label" htmlFor="category">Category</label>
             <select id="category" name="category" className="input">

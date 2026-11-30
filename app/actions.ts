@@ -9,10 +9,11 @@ import { REFRESH_COOKIE } from "@/lib/cookies";
 import { hashPassword, sha256Hex, verifyPassword } from "@/lib/password";
 import { adapter, db, findJob, findUserByEmail, acceptedBid, milestonesForJob, notify, audit, matchProsForJob, matchTalentForJob, profileByUserId, talentProfileByUserId, directoryListingById, milestone1Funded, findApplication, findPackage, applicationsForJob } from "@/lib/store";
 import { acceptApplicationInStore, acceptBidInStore, bookPackageInStore, canBidOnJob, createPackageInStore, parseJobType, setApplicationStatusInStore, submitApplicationInStore, validatePackageInput, JOB_TYPE_LABELS } from "@/lib/phase-b";
+import { takeGigInStore } from "@/lib/phase-c";
 import { canChat, isJobCustomer, isJobPro } from "@/lib/policy";
 import { computeSplit, maskContacts, milestoneShare, money, nowIso, roundCoord, slugify, uid, GAINESVILLE_CENTER } from "@/lib/utils";
 import { deleteResumeFile, uploadResume, validateResumeFile } from "@/lib/storage";
-import { config, mergeTalentCategories } from "@/lib/config";
+import { config, mergeTalentCategories, resolveRiskLevelForPost } from "@/lib/config";
 import { chargeToEscrow, createConnectAccount, createConnectAccountLink, getStripe, refundPaymentIntent, runBackgroundCheck, sendSms, stripeKeyKind, transferToPro } from "@/lib/adapters";
 import type { User } from "@/lib/types";
 
@@ -224,12 +225,16 @@ export async function postJobAction(fd: FormData) {
   if (user.role !== "CUSTOMER") redirect("/login");
   const jobId = uid("job");
   const type = parseJobType(s(fd, "type"));
+  // Phase C: GIG posts carry a risk level. Choice categories (plumbing,
+  // handyman) honour the poster's pick; every other category follows the
+  // category — open categories default SIMPLE, licensed ones LICENSED.
+  const riskLevel = resolveRiskLevelForPost(s(fd, "category"), s(fd, "riskLevel"));
   const job = {
     id: jobId, customerId: user.id, title: s(fd, "title"), category: s(fd, "category"),
     description: s(fd, "description"), budgetMinCents: Math.round(n(fd, "budgetMin") * 100),
     budgetMaxCents: Math.round(n(fd, "budgetMax") * 100),
     locationLat: roundCoord(29.6516 + (Math.random() - 0.5) * 0.04), locationLng: roundCoord(-82.3248 + (Math.random() - 0.5) * 0.04),
-    locationLabel: `${config.metro} (approx.)`, status: "OPEN" as const, type, preferredDate: s(fd, "preferredDate") || null,
+    locationLabel: `${config.metro} (approx.)`, status: "OPEN" as const, type, riskLevel, preferredDate: s(fd, "preferredDate") || null,
     matchedProLimit: config.matchedProLimit, completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: nowIso(),
   };
   db().jobPosts.push(job);
@@ -246,6 +251,14 @@ export async function postJobAction(fd: FormData) {
   if (type !== "GIG") {
     for (const m of matchTalentForJob(job)) {
       notify(m.profile.userId, "NEW_LEAD", `New ${JOB_TYPE_LABELS[type]} near ${job.locationLabel}: ${job.title}`, jobId);
+    }
+  }
+  // Phase C: SIMPLE gigs are open to anyone, so matched talent are
+  // alerted too — they can take the gig in one click. LICENSED gigs
+  // stay pro-only (pros were already alerted above).
+  if (type === "GIG" && riskLevel === "SIMPLE") {
+    for (const m of matchTalentForJob(job)) {
+      notify(m.profile.userId, "NEW_LEAD", `New open gig near ${job.locationLabel}: ${job.title} — anyone can take it`, jobId);
     }
   }
   await persist();
@@ -337,6 +350,30 @@ export async function acceptApplicationAction(fd: FormData) {
   notify(app.talentId, "SYSTEM", `Your application was accepted for “${job.title}”. Waiting on the employer to fund the deposit.`, job.id);
   await persist();
   redirect(`/dashboard/customer/jobs/${job.id}/pay`);
+}
+
+// ─── Open gigs (Phase C) ─────────────────────────────────────────────────────
+// Instant-take: a talent takes a SIMPLE GIG at the budget midpoint. The
+// employer pre-consented by posting it open; they are notified, can still
+// cancel before funding M1, and escrow only starts when they fund M1.
+// All gating (role, risk level, trust-ladder cap) lives in
+// takeGigInStore (lib/phase-c.ts) — the form button mirrors it, the
+// server enforces it.
+export async function takeGigAction(fd: FormData) {
+  const user = await me();
+  const job = findJob(s(fd, "jobId"));
+  if (!job || user.role !== "TALENT") redirect("/jobs");
+  const res = takeGigInStore(db(), job, user);
+  if (!res.ok) {
+    const code = res.error.includes("licensed work") ? "licensed"
+      : res.error.includes("cap for new open takers") ? "cap"
+      : res.error.includes("no longer open") ? "closed" : "error";
+    redirect(`/jobs/${job.id}?take=${code}`);
+  }
+  notify(job.customerId, "NEW_BID", `${user.name} took your gig “${job.title}” for ${money(res.totalAmountCents)}. Fund the deposit when you're ready — escrow starts only then.`, job.id);
+  notify(user.id, "SYSTEM", `You took “${job.title}” for ${money(res.totalAmountCents)}. The employer funds the deposit next; check in on site from the job page once it's funded.`, job.id);
+  await persist();
+  redirect(`/jobs/${job.id}?taken=1`);
 }
 
 // ─── Service packages (Phase B) ──────────────────────────────────────────────

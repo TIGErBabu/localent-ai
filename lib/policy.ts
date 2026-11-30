@@ -24,6 +24,9 @@ export function canViewJob(user: User, job: JobPost): boolean {
   if (user.role === "PRO" && job.status === "OPEN" && job.type !== "JOB") return true;
   // Talent browsing job posts may view OPEN posts that take applications.
   if (user.role === "TALENT" && job.status === "OPEN" && (job.type === "JOB" || job.type === "CONTRACT")) return true;
+  // Phase C: talent may also view OPEN gigs that are open to anyone, so
+  // they can read the post and take it. LICENSED gigs stay pro-only.
+  if (user.role === "TALENT" && job.status === "OPEN" && job.type === "GIG" && job.riskLevel === "SIMPLE") return true;
   return false;
 }
 export function canChat(user: User, job: JobPost): boolean {

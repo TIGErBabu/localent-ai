@@ -20,6 +20,10 @@ export type DirectoryClaimStatus = "PENDING" | "APPROVED" | "REJECTED";
 // the CUSTOMER role; a JOB-type post is an employer post.
 export type JobType = "GIG" | "CONTRACT" | "JOB";
 export type ApplicationStatus = "PENDING" | "SHORTLISTED" | "ACCEPTED" | "DECLINED";
+// Phase C: risk level on GIG posts. SIMPLE = open to anyone (talent may
+// take it); LICENSED = verified pros only (talent takes are rejected
+// server-side). Non-GIG posts carry the field too but never use it.
+export type RiskLevel = "SIMPLE" | "LICENSED";
 
 export interface User {
   id: string; email: string; passwordHash: string; // demo-only plaintext marker, see README
@@ -36,7 +40,7 @@ export interface JobPost {
   id: string; customerId: string; title: string; category: string; description: string;
   budgetMinCents: number; budgetMaxCents: number;
   locationLat: number; locationLng: number; locationLabel: string; // rounded public coords
-  status: JobStatus; type: JobType; preferredDate: string | null; matchedProLimit: number;
+  status: JobStatus; type: JobType; riskLevel: RiskLevel; preferredDate: string | null; matchedProLimit: number;
   completionCode: string | null; // DEMO MODE only: plaintext so the customer can read it. Production path leaves this null.
   completionCodeHash: string | null; // sha256 of the code — always set when a code is issued (production source of truth)
   completionRequestedAt: string | null; createdAt: string;
