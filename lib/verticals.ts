@@ -114,6 +114,41 @@ export function isVertical(v: string | null | undefined): v is Vertical {
   return v === "local" || v === "freelance" || v === "tech";
 }
 
+// ─── Registration ?source= → vertical ───────────────────────────────────────
+// The /tech and /freelance landings link into talent registration with
+// ?source=tech-priority / ?source=freelance-founding, and the header
+// switcher must highlight THAT vertical — not the registration page's
+// default (tech). Observed live 2026-11-30: ?source=freelance-founding
+// rendered with "Tech Jobs" highlighted. Unknown/missing source keeps
+// the default: registration without a source is a tech-jobs entry point.
+export const SOURCE_VERTICALS: Record<string, Vertical> = {
+  "tech-priority": "tech",
+  "freelance-founding": "freelance",
+};
+
+export function verticalForSource(source: string | null | undefined): Vertical | null {
+  if (!source) return null;
+  return SOURCE_VERTICALS[source] ?? null;
+}
+
+/** Early-access banner copy for talent registration (?source=…). Lives here
+ * (not in the page) so the flush tests can assert on the exact wording:
+ * the tech-priority banner must NEVER promise a resume upload on the
+ * registration page itself — there is no file input there; the upload
+ * happens in the signed-in profile editor right after account creation
+ * (observed live 2026-11-30: the banner said "Upload your resume …
+ * below" with no upload on the page). */
+export const SOURCE_COPY: Record<string, { title: string; body: string }> = {
+  "tech-priority": {
+    title: "Early access — priority matching",
+    body: "You are joining Tech Jobs before it opens widely. Pick your roles and stacks below to create your account — then upload your resume from your profile right after, and early profiles get matched first when employers start hiring in Gainesville.",
+  },
+  "freelance-founding": {
+    title: "Founding Freelancer — early access",
+    body: "You are joining Freelance as a founding member. Set up your profile now and you will be live the day the first project briefs land — founding members keep their early profile badge as the marketplace grows.",
+  },
+};
+
 // ─── Route → vertical ────────────────────────────────────────────────────────
 // Pure: pathname + query params in, vertical (or null for the gateway /
 // admin / auth / dashboard chrome, where no vertical is active) out.
@@ -147,7 +182,7 @@ export function verticalForRoute(
   if (p === "/jobs" || p.startsWith("/jobs/")) {
     return verticalForJobType(get("type"));
   }
-  if (p.startsWith("/register/talent")) return "tech";
+  if (p.startsWith("/register/talent")) return verticalForSource(get("source")) ?? "tech";
   if (p.startsWith("/register/pro") || p.startsWith("/register/customer")) return "local";
   // Dashboards, admin, auth, legal, account pages: no vertical chrome.
   return null;

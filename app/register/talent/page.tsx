@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { registerTalentAction } from "@/app/actions";
 import { allCategoriesForVertical, config, type Vertical } from "@/lib/config";
+import { SOURCE_COPY } from "@/lib/verticals";
 
 export const metadata: Metadata = { title: "Join as talent" };
 
@@ -13,17 +14,6 @@ const GROUPS: { key: Vertical; label: string }[] = [
   { key: "freelance", label: "Freelance — design, product & project" },
   { key: "local", label: "Local services & general work" },
 ];
-
-const SOURCE_COPY: Record<string, { title: string; body: string }> = {
-  "tech-priority": {
-    title: "Early access — priority matching",
-    body: "You are joining Tech Jobs before it opens widely. Upload your resume and pick your roles and stacks below — early profiles get matched first when employers start hiring in Gainesville.",
-  },
-  "freelance-founding": {
-    title: "Founding Freelancer — early access",
-    body: "You are joining Freelance as a founding member. Set up your profile now and you will be live the day the first project briefs land — founding members keep their early profile badge as the marketplace grows.",
-  },
-};
 
 export default async function RegisterTalentPage({
   searchParams,
@@ -64,6 +54,10 @@ export default async function RegisterTalentPage({
         )}
 
         <form action={registerTalentAction} className="mt-6 space-y-4">
+          {/* Carry the intake source through the submit so an error
+              redirect (duplicate email / weak password) re-renders this
+              page with the same banner AND the same switcher highlight. */}
+          {sp.source && <input type="hidden" name="source" value={sp.source} />}
           <div>
             <label className="label" htmlFor="talent-name">Your name</label>
             <input id="talent-name" name="name" type="text" required autoComplete="name" placeholder="e.g. Alex Morgan" className="input" />

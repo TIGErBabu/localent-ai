@@ -106,8 +106,12 @@ export async function registerProAction(fd: FormData) {
 export async function registerTalentAction(fd: FormData) {
   await adapter.ensureReady(); // duplicate-email check reads the store
   const email = s(fd, "email");
-  if (findUserByEmail(email)) redirect("/register/talent?error=exists");
-  if (s(fd, "password").length < 8) redirect("/register/talent?error=weak");
+  // Preserve the intake source (?source=tech-priority / freelance-founding)
+  // across an error redirect so the re-rendered page keeps both its banner
+  // and its switcher highlight. Presentation only — no auth/storage change.
+  const sourceSuffix = s(fd, "source") ? `&source=${encodeURIComponent(s(fd, "source"))}` : "";
+  if (findUserByEmail(email)) redirect(`/register/talent?error=exists${sourceSuffix}`);
+  if (s(fd, "password").length < 8) redirect(`/register/talent?error=weak${sourceSuffix}`);
   const user: User = { id: uid("u-talent"), email, passwordHash: hashPassword(s(fd, "password")), role: "TALENT", name: s(fd, "name"), phoneNumber: s(fd, "phone") || null, phoneVerified: false, createdAt: nowIso() };
   db().users.push(user);
   const categories = mergeTalentCategories(fd.getAll("categories").map(String), s(fd, "customCategories"));

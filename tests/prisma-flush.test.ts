@@ -147,12 +147,14 @@ import {
   isTestUserId,
   publicProRating,
   searchJobsInVertical,
+  SOURCE_COPY,
   testUserIds,
   VERTICAL_JOB_TYPES,
   VERTICALS,
   verticalCounts,
   verticalForJobType,
   verticalForRoute,
+  verticalForSource,
   visibleCompanyProfiles,
   visibleDirectoryListings,
   visibleJobs,
@@ -1103,6 +1105,7 @@ async function main() {
   await completionRequestTests();
   payoutDestinationTests();
   phaseEVerticalTests();
+  switcherSourceTests();
   if (failures > 0) {
     console.error(`\n${failures} check(s) FAILED`);
     process.exit(1);
@@ -2402,6 +2405,73 @@ function phaseEVerticalTests() {
   const pillSrc = readFileSync(new URL("../components/PillSearch.tsx", import.meta.url), "utf8");
   check("source guard: pill search submits with the vertical's fixed type param",
     pillSrc.includes("meta.searchParams") && pillSrc.includes('name="q"') && pillSrc.includes('name="scope"'));
+}
+
+// ─── Part 15: switcher source fix + truthful intake banner ─────────────────
+// Guards the two defects found live 2026-11-30 after Phase E shipped:
+// (a) /register/talent?source=freelance-founding highlighted "Tech Jobs"
+//     in the header switcher — verticalForRoute hard-coded every talent
+//     registration to tech and never read ?source=; (b) the tech-priority
+//     banner promised "Upload your resume … below" on a page with no file
+//     input — the resume upload only exists in the signed-in profile
+//     editor. The banner copy now says the upload comes right after
+//     account creation, and SOURCE_COPY lives in lib/verticals.ts so these
+//     tests assert on the exact wording the page renders.
+function switcherSourceTests() {
+  console.log("Part 15: switcher ?source= mapping + truthful intake banner:");
+
+  // ── (a) Source → vertical mapping ───────────────────────────────────────
+  check("source map: tech-priority → tech, freelance-founding → freelance",
+    verticalForSource("tech-priority") === "tech" &&
+    verticalForSource("freelance-founding") === "freelance");
+  check("source map: missing / empty / unknown source → null (caller keeps its default)",
+    verticalForSource(undefined) === null && verticalForSource(null) === null &&
+    verticalForSource("") === null && verticalForSource("bogus") === null);
+
+  // ── (b) Registration page follows the source on every render ────────────
+  const route = (path: string, query?: Record<string, string>) =>
+    verticalForRoute(path, query ? new URLSearchParams(query) : undefined);
+  check("switcher: /register/talent?source=freelance-founding highlights Freelance (the live defect)",
+    route("/register/talent", { source: "freelance-founding" }) === "freelance");
+  check("switcher: /register/talent?source=tech-priority highlights Tech Jobs",
+    route("/register/talent", { source: "tech-priority" }) === "tech");
+  check("switcher: /register/talent with no source keeps the tech default",
+    route("/register/talent") === "tech");
+  check("switcher: /register/talent with an unknown source keeps the tech default",
+    route("/register/talent", { source: "bogus" }) === "tech");
+  check("switcher: ?v= still wins on detail pages (source mapping is registration-only)",
+    route("/jobs/job-dev-hire", { v: "tech" }) === "tech" &&
+    route("/jobs/job-dev-hire", { v: "freelance" }) === "freelance");
+
+  // ── (c) Banner copy is truthful ─────────────────────────────────────────
+  const techBody = SOURCE_COPY["tech-priority"].body;
+  check("banner: tech-priority copy never promises a resume upload on this page",
+    !/upload your resume[^.]{0,40}below/i.test(techBody) && !/upload.*below/i.test(techBody));
+  check("banner: tech-priority copy says the resume upload comes right after account creation",
+    /upload your resume from your profile right after/i.test(techBody));
+  check("banner: tech-priority copy still promises early matching first",
+    /early profiles get matched first/i.test(techBody));
+  check("banner: freelance-founding copy unchanged (founding member, live on first briefs)",
+    SOURCE_COPY["freelance-founding"].body.includes("founding member") &&
+    SOURCE_COPY["freelance-founding"].body.includes("live the day the first project briefs land"));
+  check("banner: both source entries keep a title + body",
+    Object.values(SOURCE_COPY).every((c) => c.title.length > 0 && c.body.length > 0));
+
+  // ── (d) Wiring: page renders the shared copy + carries source through ───
+  const regSrc = readFileSync(new URL("../app/register/talent/page.tsx", import.meta.url), "utf8");
+  check("wiring: registration page imports SOURCE_COPY from lib/verticals (single source of truth)",
+    regSrc.includes('from "@/lib/verticals"') && regSrc.includes("SOURCE_COPY") &&
+    !regSrc.includes("Upload your resume and pick your roles and stacks below"));
+  check("wiring: registration page carries no file-upload input (resume upload stays in the profile editor)",
+    !regSrc.includes('type="file"') && !regSrc.includes('name="resume"'));
+  check("wiring: registration form carries the source in a hidden input so error renders keep it",
+    regSrc.includes('type="hidden"') && regSrc.includes('name="source"'));
+  const actionsSrc = readFileSync(new URL("../app/actions.ts", import.meta.url), "utf8");
+  check("wiring: registerTalentAction preserves ?source= on both error redirects",
+    actionsSrc.includes("sourceSuffix") && actionsSrc.includes("?error=exists${sourceSuffix}") &&
+    actionsSrc.includes("?error=weak${sourceSuffix}"));
+  check("wiring: no file upload was added to the registration action (copy fix only)",
+    !/registerTalentAction[\s\S]{0,1200}uploadResume/.test(actionsSrc));
 }
 
 void main();
