@@ -450,7 +450,7 @@ model Contract {
   workerId        String         @map("worker_id") @db.Uuid
   worker          User           @relation("ContractWorker", fields: [workerId], references: [id])
   durationWeeks   Int?           @map("duration_weeks")
-  rateType        RateType?
+  rateType        RateType? @map("rate_type")
   rateAmountCents Int?           @map("rate_amount_cents")
   amountCents     Int            @map("amount_cents") // escrowed first-period value = accepted bid total
   startDate       DateTime?      @map("start_date") @db.Date

@@ -58,6 +58,7 @@
 //     same 30/70 milestones, contract completion/termination hooks, and
 //     the snapshot diff for the two new tables.
 
+import { readFileSync } from "node:fs";
 import { PrismaDataAdapter } from "../lib/prisma-adapter";
 import { categoryLabel, defaultRiskLevelForCategory, resolveRiskLevelForPost, talentCategoryOptions } from "../lib/config";
 import { computeSplit, milestoneShare, normalizeSearchText, splitAcrossMilestones } from "../lib/utils";
@@ -96,6 +97,7 @@ import {
   emptyStoreData,
   rowIdField,
   rowsToStoreData,
+  storeToPrismaPayloads,
   type PrismaClientLike,
   type PrismaDelegate,
   type Row,
@@ -1483,6 +1485,43 @@ function phaseDDiffTests() {
   });
   check("rowToContract maps the snapshot fields",
     mapped.contracts[0]?.amountCents === 750000 && mapped.contracts[0]?.status === "ACTIVE" && mapped.contracts[0]?.startDate === "2026-12-07");
+  // Contract rateType round-trip (store → Prisma payload → store), both
+  // enum values: the mapping layer passes rateType through untouched.
+  const rt = structuredClone(base);
+  rt.contracts.push({
+    id: "ctr9", jobId: "j1", employerId: "u1", workerId: "u-talent",
+    durationWeeks: 8, rateType: "MONTHLY", rateAmountCents: 200000, amountCents: 200000,
+    startDate: null, renewal: false, status: "ACTIVE",
+    createdAt: "2026-11-16T10:00:00.000Z", endedAt: null,
+  });
+  const rtPayload = storeToPrismaPayloads(rt, (id) => id).contracts[0];
+  const rtBack = rowsToStoreData({ contracts: [rtPayload as Row] }).contracts[0];
+  check("Contract rateType round-trips MONTHLY through the Prisma payload",
+    rtPayload?.rateType === "MONTHLY" && rtBack?.rateType === "MONTHLY" &&
+    rtBack?.durationWeeks === 8 && rtBack?.amountCents === 200000);
+  // Regression guard for the Nov 29 P2022 outage: Contract.rateType had no
+  // @map("rate_type"), so Prisma quoted a literal `rateType` column that
+  // does not exist — contract.findMany() threw on every hydrate and the
+  // adapter served an empty store (all logins rejected, all lists empty).
+  // The mapping layer alone cannot catch this (fake rows use Prisma field
+  // names), so assert it against the schema file itself.
+  const schemaText = readFileSync(new URL("../prisma/schema.prisma", import.meta.url), "utf8");
+  const contractBlock = schemaText.split("model Contract {")[1]?.split("\n}")[0] ?? "";
+  const rateTypeLine = contractBlock.split("\n").find((l) => /^\s*rateType\s/.test(l)) ?? "";
+  check("schema: Contract.rateType maps to rate_type (P2022 guard)",
+    rateTypeLine.includes('@map("rate_type")'));
+  // General sweep: every camelCase field in the Contract model whose
+  // snake_case differs must carry a @map (relations and lowercase fields
+  // are exempt — Prisma needs no mapping for those).
+  const toSnake = (s: string) => s.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+  let unmapped = "";
+  for (const line of contractBlock.split("\n")) {
+    const m = line.match(/^\s*([a-z][a-zA-Z0-9]*)\s+\S+/);
+    if (!m || ["job", "employer", "worker"].includes(m[1])) continue;
+    if (toSnake(m[1]) !== m[1] && !line.includes("@map(")) unmapped = m[1];
+  }
+  check("schema: every camelCase Contract field maps to its snake_case column",
+    unmapped === "");
   check("rowToTalentInvitation maps status PENDING",
     mapped.talentInvitations[0]?.status === "PENDING" && mapped.talentInvitations[0]?.talentId === "u-talent");
   check("rowToTalentProfile reads availability ENGAGED",
