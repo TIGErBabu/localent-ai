@@ -15,10 +15,13 @@ function VerticalNavInner() {
   const activeMeta = active ? VERTICALS.find((v) => v.id === active) : undefined;
 
   return (
-    <div className="flex min-w-0 items-center gap-3">
+    // Below md the switcher is a full-width segmented row (pills share the
+    // width evenly, so it can never overflow the viewport); at md+ it is the
+    // compact pill group in the middle of the header row, as before.
+    <div className="flex w-full min-w-0 items-center gap-3 md:w-auto">
       {/* Switcher: the three verticals, active one highlighted. */}
       <nav
-        className="flex items-center gap-0.5 rounded-full border border-slate-200 bg-slate-100 p-0.5"
+        className="flex w-full items-center gap-0.5 rounded-full border border-slate-200 bg-slate-100 p-0.5 md:w-auto"
         aria-label="Switch vertical"
       >
         {VERTICALS.map((v) => {
@@ -28,7 +31,7 @@ function VerticalNavInner() {
               key={v.id}
               href={v.route}
               aria-current={isActive ? "page" : undefined}
-              className={`whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-semibold transition ${
+              className={`flex-1 whitespace-nowrap rounded-full px-3 py-1.5 text-center text-sm font-semibold transition md:flex-none ${
                 isActive ? "bg-trust text-white shadow-sm" : "text-slate-600 hover:text-trust"
               }`}
             >
@@ -60,7 +63,7 @@ function VerticalNavInner() {
 
 export default function VerticalNav() {
   return (
-    <Suspense fallback={<div className="h-9 w-64 rounded-full bg-slate-100" aria-hidden />}>
+    <Suspense fallback={<div className="h-9 w-full rounded-full bg-slate-100 md:w-64" aria-hidden />}>
       <VerticalNavInner />
     </Suspense>
   );
