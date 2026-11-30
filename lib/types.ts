@@ -25,6 +25,67 @@ export type ApplicationStatus = "PENDING" | "SHORTLISTED" | "ACCEPTED" | "DECLIN
 // server-side). Non-GIG posts carry the field too but never use it.
 export type RiskLevel = "SIMPLE" | "LICENSED";
 
+// Phase D — talent availability, set by the talent themselves. The
+// employer search defaults to AVAILABLE only.
+export type AvailabilityStatus = "AVAILABLE" | "ENGAGED" | "NOT_LOOKING";
+export const AVAILABILITY_LABELS: Record<AvailabilityStatus, string> = {
+  AVAILABLE: "Available",
+  ENGAGED: "Engaged",
+  NOT_LOOKING: "Not looking",
+};
+
+// Phase D — how a CONTRACT post bills its rate.
+export type RateType = "FIXED" | "MONTHLY";
+export const RATE_TYPE_LABELS: Record<RateType, string> = {
+  FIXED: "Fixed project price",
+  MONTHLY: "Monthly retainer",
+};
+
+// Phase D — contract terms, stored on a CONTRACT JobPost. All fields are
+// optional: a poster may leave duration / rate / start open and agree them
+// with the worker before acceptance.
+export interface ContractTerms {
+  durationWeeks: number | null;
+  rateType: RateType | null;
+  rateAmountCents: number | null;
+  startDate: string | null; // YYYY-MM-DD
+  renewal: boolean;
+}
+
+export type ContractStatus = "ACTIVE" | "COMPLETED" | "TERMINATED";
+export type InvitationStatus = "PENDING" | "ACCEPTED" | "DECLINED";
+
+// Phase D — a contract created on CONTRACT acceptance. Terms are a snapshot
+// of the post's terms at acceptance; amountCents is the escrowed
+// first-period value (the accepted bid total), so the money path is the
+// same 30/70 milestone flow as every other post.
+export interface Contract {
+  id: string;
+  jobId: string;
+  employerId: string;
+  workerId: string;
+  durationWeeks: number | null;
+  rateType: RateType | null;
+  rateAmountCents: number | null;
+  amountCents: number;
+  startDate: string | null; // YYYY-MM-DD
+  renewal: boolean;
+  status: ContractStatus;
+  createdAt: string;
+  endedAt: string | null;
+}
+
+// Phase D — an employer invites a talent to apply to an open JOB/CONTRACT
+// post. Accepting creates a normal Application; declining closes it.
+export interface TalentInvitation {
+  id: string;
+  jobId: string;
+  talentId: string;
+  employerId: string;
+  status: InvitationStatus;
+  createdAt: string;
+}
+
 export interface User {
   id: string; email: string; passwordHash: string; // demo-only plaintext marker, see README
   role: Role; name: string; phoneNumber: string | null; phoneVerified: boolean; createdAt: string;
@@ -41,6 +102,7 @@ export interface JobPost {
   budgetMinCents: number; budgetMaxCents: number;
   locationLat: number; locationLng: number; locationLabel: string; // rounded public coords
   status: JobStatus; type: JobType; riskLevel: RiskLevel; preferredDate: string | null; matchedProLimit: number;
+  contractTerms: ContractTerms | null; // Phase D: meaningful only when type = CONTRACT.
   completionCode: string | null; // DEMO MODE only: plaintext so the customer can read it. Production path leaves this null.
   completionCodeHash: string | null; // sha256 of the code — always set when a code is issued (production source of truth)
   completionRequestedAt: string | null; createdAt: string;
@@ -87,6 +149,7 @@ export interface AdminAuditLog { id: string; adminId: string; action: string; ta
 export interface TalentProfile {
   id: string; userId: string; headline: string | null; bio: string | null;
   skillsArray: string[]; categories: string[]; yearsExperience: number;
+  availability: AvailabilityStatus; // Phase D: talent-set; employer search defaults to AVAILABLE only.
   serviceRadiusMiles: number; locationLat: number; locationLng: number; locationLabel: string;
   resumeStorageKey: string | null; resumeFileName: string | null; resumeUploadedAt: string | null; createdAt: string;
 }
@@ -129,6 +192,7 @@ export interface StoreData {
   users: User[]; companyProfiles: CompanyProfile[]; talentProfiles: TalentProfile[];
   directoryListings: DirectoryListing[]; directoryClaims: DirectoryClaim[];
   applications: Application[]; servicePackages: ServicePackage[];
+  contracts: Contract[]; talentInvitations: TalentInvitation[]; // Phase D
   jobPosts: JobPost[]; jobPrivateDetails: JobPrivateDetails[];
   appointments: Appointment[]; proAvailability: ProAvailability[]; bids: Bid[]; chatMessages: ChatMessage[];
   reviews: Review[]; paymentMilestones: PaymentMilestone[]; changeOrders: ChangeOrder[]; jobEvidence: JobEvidence[];

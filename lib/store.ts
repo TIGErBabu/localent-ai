@@ -65,6 +65,15 @@ export const applicationsForTalent = (talentId: string) => db().applications.fil
 export const findPackage = (id: string) => db().servicePackages.find((p) => p.id === id);
 export const activePackages = () => db().servicePackages.filter((p) => p.active).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 export const packagesForOwner = (ownerId: string) => db().servicePackages.filter((p) => p.ownerId === ownerId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+// Phase D — contracts + invites.
+export const findContract = (id: string) => db().contracts.find((c) => c.id === id);
+export const contractForJobId = (jobId: string) => db().contracts.find((c) => c.jobId === jobId);
+export const contractsForUser = (userId: string) =>
+  db().contracts.filter((c) => c.employerId === userId || c.workerId === userId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+export const findInvitation = (id: string) => db().talentInvitations.find((i) => i.id === id);
+export const invitationsForJob = (jobId: string) => db().talentInvitations.filter((i) => i.jobId === jobId).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+export const invitationsForTalent = (talentId: string) =>
+  db().talentInvitations.filter((i) => i.talentId === talentId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 export const privateDetails = (jobId: string) => db().jobPrivateDetails.find((d) => d.jobId === jobId);
 export const bidsForJob = (jobId: string) => db().bids.filter((b) => b.jobId === jobId);
 export const acceptedBid = (jobId: string) => db().bids.find((b) => b.jobId === jobId && b.status === "ACCEPTED");

@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { requireRole } from "@/lib/session";
-import { db, profileByUserId, matchProsForJob, milestonesForJob, proRating, appointmentForJob } from "@/lib/store";
+import { db, profileByUserId, matchProsForJob, milestonesForJob, proRating, appointmentForJob, contractsForUser, findJob } from "@/lib/store";
 import { milestoneShare, money, fmtDate } from "@/lib/utils";
-import { StatusPill, TierBadge } from "@/components/ui";
+import { ContractBox, StatusPill, TierBadge } from "@/components/ui";
 import { ProNav } from "@/components/DashNav";
 
 export default async function ProOverview() {
@@ -22,6 +22,8 @@ export default async function ProOverview() {
   }, 0);
   const rating = proRating(user.id);
   const notes = db().notifications.filter((x) => x.userId === user.id).slice(-5).reverse();
+  // Phase D: contracts where I'm the worker.
+  const myContracts = contractsForUser(user.id).filter((c) => c.workerId === user.id);
   return (
     <div>
       <ProNav active="overview" />
@@ -52,6 +54,22 @@ export default async function ProOverview() {
         })}
       </div>
       <h2 className="mt-8 text-lg font-bold text-slate-900">Your bids</h2>
+      {myContracts.length > 0 && (
+        <>
+          <h2 className="mt-8 text-lg font-bold text-slate-900">My contracts ({myContracts.length})</h2>
+          <div className="mt-3 space-y-4">
+            {myContracts.map((c) => {
+              const job = findJob(c.jobId);
+              return (
+                <div key={c.id}>
+                  {job && <Link href={`/dashboard/pro/jobs/${job.id}`} className="mb-2 inline-block text-sm font-semibold text-trust hover:underline">{job.title} →</Link>}
+                  <ContractBox contract={c} showEnd={c.status === "ACTIVE"} />
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
       <ul className="card mt-3 divide-y divide-slate-100">
         {myBids.length === 0 && <li className="px-5 py-3 text-sm text-slate-500">No bids yet.</li>}
         {myBids.map((b) => {

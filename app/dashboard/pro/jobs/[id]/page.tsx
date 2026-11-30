@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireRole } from "@/lib/session";
-import { db, findJob, findUser, acceptedBid, milestonesForJob, appointmentForJob, privateDetails, milestone1Funded, profileByUserId } from "@/lib/store";
+import { db, findJob, findUser, acceptedBid, milestonesForJob, appointmentForJob, privateDetails, milestone1Funded, profileByUserId, contractForJobId } from "@/lib/store";
 import { bidGateReason } from "@/lib/phase-c";
 import { canSeeAddress } from "@/lib/policy";
 import { money, fmtDate, fmtDateTime } from "@/lib/utils";
-import { StatusPill } from "@/components/ui";
+import { ContractBox, StatusPill } from "@/components/ui";
 import { ProNav } from "@/components/DashNav";
 import Chat from "@/components/Chat";
 import { submitBidAction, checkInAction, addEvidenceAction, proposeChangeOrderAction, requestCompletionAction, scheduleAction, openDisputeAction } from "@/app/actions";
@@ -33,6 +33,8 @@ export default async function ProJobPage({ params, searchParams }: { params: Pro
   const evidence = db().jobEvidence.filter((e) => e.jobId === job.id);
   const hasBefore = evidence.some((e) => e.kind === "BEFORE_PHOTO");
   const hasAfter = evidence.some((e) => e.kind === "AFTER_PHOTO");
+  // Phase D: the contract, when I'm the accepted worker on a CONTRACT job.
+  const contract = mine ? contractForJobId(job.id) : undefined;
 
   return (
     <div>
@@ -70,6 +72,12 @@ export default async function ProJobPage({ params, searchParams }: { params: Pro
         </section>
       )}
       {myBid && <p className="card mt-4 p-5 text-sm text-slate-700">Your bid: <strong>{money(myBid.totalAmountCents)}</strong> — you receive <strong>{money(myBid.netPayoutCents)}</strong> after the {myBid.proCommissionRateBps / 100}% commission · Status <strong>{myBid.status}</strong></p>}
+
+      {contract && (
+        <div className="mt-4">
+          <ContractBox contract={contract} showEnd={contract.status === "ACTIVE"} />
+        </div>
+      )}
 
       {mine && (
         <>

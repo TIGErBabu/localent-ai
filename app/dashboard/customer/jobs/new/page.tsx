@@ -3,13 +3,21 @@ import { config } from "@/lib/config";
 import { postJobAction } from "@/app/actions";
 import { CustomerNav } from "@/components/DashNav";
 
-export default async function NewJobPage() {
+export default async function NewJobPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string }>;
+}) {
   await requireRole("CUSTOMER");
+  const sp = await searchParams;
   return (
     <div className="mx-auto max-w-2xl">
       <CustomerNav active="new" />
       <h1 className="text-2xl font-extrabold text-slate-900">Post a job</h1>
       <p className="mt-1 text-sm text-slate-500">Matched pros and talent within your area get alerted instantly. Your exact address stays private until you fund the deposit.</p>
+      {sp.error === "terms" && (
+        <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">Those contract terms didn&apos;t check out — duration is 1–104 weeks, the rate must be a positive amount, and the start date a valid date. Fix them and post again.</p>
+      )}
       <form action={postJobAction} className="card mt-6 space-y-4 p-6">
         <div><label className="label" htmlFor="title">What needs doing?</label><input id="title" name="title" required className="input" placeholder="e.g. Kitchen sink leak soaking the cabinet" /></div>
         <div>
@@ -19,8 +27,27 @@ export default async function NewJobPage() {
             <option value="CONTRACT">Contract — multi-week / retainer (pros bid, talent may apply)</option>
             <option value="JOB">Job — employment-style post (talent applies with resume)</option>
           </select>
-          <p className="mt-1 text-xs text-slate-500">Gigs go to verified pros. Jobs go to talent accounts. Contracts go to both. Every type runs on the same milestone escrow.</p>
+          <p className="mt-1 text-xs text-slate-500">Gig = one-off task · Contract = multi-week or retainer · Job = employment-style. Every type runs on the same milestone escrow.</p>
         </div>
+        <fieldset className="rounded-xl border border-slate-200 p-4">
+          <legend className="px-1 text-sm font-bold text-slate-700">Contract terms — contracts only</legend>
+          <p className="mb-3 text-xs text-slate-500">Fill this in only for a Contract post — it&apos;s ignored for gigs and jobs. All of it is optional: leave anything blank and agree it with the worker before accepting. The accepted amount is escrowed 30/70 like any other post; a renewal is a new period funded the same way.</p>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div><label className="label" htmlFor="durationWeeks">Duration (weeks)</label><input id="durationWeeks" name="durationWeeks" type="number" min="1" max="104" className="input" placeholder="12" /></div>
+            <div><label className="label" htmlFor="rateType">Rate type</label>
+              <select id="rateType" name="rateType" className="input" defaultValue="">
+                <option value="">No rate set</option>
+                <option value="FIXED">Fixed project price</option>
+                <option value="MONTHLY">Monthly retainer</option>
+              </select></div>
+            <div><label className="label" htmlFor="rateAmountDollars">Rate amount ($)</label><input id="rateAmountDollars" name="rateAmountDollars" type="number" min="1" step="0.01" className="input" placeholder="7500" /></div>
+            <div><label className="label" htmlFor="startDate">Start date</label><input id="startDate" name="startDate" type="date" className="input" /></div>
+          </div>
+          <label className="mt-3 flex items-start gap-2 text-sm text-slate-700">
+            <input type="checkbox" name="renewal" value="on" className="mt-1" />
+            <span><strong className="text-slate-900">Renewal possible.</strong> When this period ends, a new period can be funded the same way.</span>
+          </label>
+        </fieldset>
         <fieldset className="rounded-xl border border-slate-200 p-4">
           <legend className="px-1 text-sm font-bold text-slate-700">Who can take this gig?</legend>
           <p className="mb-3 text-xs text-slate-500">For plumbing and handyman gigs, you choose. For other categories the level follows the category — moving, yard work, cleaning, chores and errands are open to anyone; electrical, gas, HVAC and roofing stay verified-pro-only. Non-gig posts ignore this.</p>

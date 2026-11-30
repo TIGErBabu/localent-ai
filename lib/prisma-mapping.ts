@@ -41,6 +41,7 @@ import type {
   ApplicationStatus,
   Appointment,
   AppointmentStatus,
+  AvailabilityStatus,
   Bid,
   BidStatus,
   ChangeOrder,
@@ -48,12 +49,15 @@ import type {
   ChatMessage,
   ClaimStatus,
   CompanyProfile,
+  Contract,
+  ContractStatus,
   DirectoryClaim,
   DirectoryClaimStatus,
   DirectoryListing,
   Dispute,
   DisputeStatus,
   EvidenceKind,
+  InvitationStatus,
   JobEvidence,
   JobPost,
   JobPrivateDetails,
@@ -66,6 +70,7 @@ import type {
   PaymentStatus,
   ProAvailability,
   ProPayoutAccount,
+  RateType,
   RefreshToken,
   Report,
   ReportStatus,
@@ -74,6 +79,7 @@ import type {
   Role,
   ServicePackage,
   StoreData,
+  TalentInvitation,
   TalentProfile,
   User,
   VerificationTier,
@@ -110,6 +116,8 @@ export type DelegateKey =
   | "directoryClaim"
   | "application"
   | "servicePackage"
+  | "contract"
+  | "talentInvitation"
   | "jobPost"
   | "jobPrivateDetails"
   | "appointment"
@@ -136,6 +144,8 @@ export interface PrismaClientLike {
   directoryClaim: PrismaDelegate;
   application: PrismaDelegate;
   servicePackage: PrismaDelegate;
+  contract: PrismaDelegate;
+  talentInvitation: PrismaDelegate;
   jobPost: PrismaDelegate;
   jobPrivateDetails: PrismaDelegate;
   appointment: PrismaDelegate;
@@ -167,6 +177,8 @@ export const DELEGATE_BY_KEY: Record<StoreKey, DelegateKey> = {
   directoryClaims: "directoryClaim",
   applications: "application",
   servicePackages: "servicePackage",
+  contracts: "contract",
+  talentInvitations: "talentInvitation",
   jobPosts: "jobPost",
   jobPrivateDetails: "jobPrivateDetails",
   appointments: "appointment",
@@ -204,6 +216,8 @@ export const MODEL_ORDER: StoreKey[] = [
   "proAvailability",
   "bids",
   "applications",
+  "contracts",
+  "talentInvitations",
   "paymentMilestones",
   "payments",
   "chatMessages",
@@ -437,6 +451,10 @@ function strOrNull(row: Row, key: string): string | null {
 function num(row: Row, key: string): number {
   return decimalToNumber(row[key]);
 }
+function numOrNull(row: Row, key: string): number | null {
+  const v = row[key];
+  return v == null ? null : decimalToNumber(v);
+}
 function bool(row: Row, key: string): boolean {
   return row[key] === true;
 }
@@ -494,6 +512,9 @@ export function rowToTalentProfile(r: Row): TalentProfile {
     skillsArray: strArray(r, "skillsArray"),
     categories: strArray(r, "categories"),
     yearsExperience: num(r, "yearsExperience"),
+    // Pre-Phase-D rows carry no availability value — they were listed as
+    // available, so AVAILABLE is the safe backfill (same as the migration).
+    availability: (str(r, "availability") || "AVAILABLE") as AvailabilityStatus,
     serviceRadiusMiles: num(r, "serviceRadiusMiles"),
     locationLat: num(r, "locationLat"),
     locationLng: num(r, "locationLng"),
@@ -567,6 +588,35 @@ export function rowToServicePackage(r: Row): ServicePackage {
   };
 }
 
+export function rowToContract(r: Row): Contract {
+  return {
+    id: str(r, "id"),
+    jobId: str(r, "jobId"),
+    employerId: str(r, "employerId"),
+    workerId: str(r, "workerId"),
+    durationWeeks: numOrNull(r, "durationWeeks"),
+    rateType: strOrNull(r, "rateType") as RateType | null,
+    rateAmountCents: numOrNull(r, "rateAmountCents"),
+    amountCents: num(r, "amountCents"),
+    startDate: dateToDateOnlyOrNull(r.startDate),
+    renewal: bool(r, "renewal"),
+    status: str(r, "status") as ContractStatus,
+    createdAt: dateToIso(r.createdAt),
+    endedAt: dateToIsoOrNull(r.endedAt),
+  };
+}
+
+export function rowToTalentInvitation(r: Row): TalentInvitation {
+  return {
+    id: str(r, "id"),
+    jobId: str(r, "jobId"),
+    talentId: str(r, "talentId"),
+    employerId: str(r, "employerId"),
+    status: str(r, "status") as InvitationStatus,
+    createdAt: dateToIso(r.createdAt),
+  };
+}
+
 export function rowToJobPost(r: Row): JobPost {
   return {
     id: str(r, "id"),
@@ -585,6 +635,20 @@ export function rowToJobPost(r: Row): JobPost {
     // Pre-Phase-C rows carry no risk_level value — they were all pro-bid
     // gigs, so LICENSED is the safe backfill (same as the migration).
     riskLevel: (str(r, "riskLevel") || "LICENSED") as RiskLevel,
+    // Phase D: contract terms live in five columns; all-null + renewal
+    // false (pre-Phase-D rows, and every non-CONTRACT post) reads back
+    // as contractTerms: null.
+    contractTerms: (() => {
+      const durationWeeks = numOrNull(r, "contractDurationWeeks");
+      const rateType = strOrNull(r, "contractRateType") as RateType | null;
+      const rateAmountCents = numOrNull(r, "contractRateAmountCents");
+      const startDate = dateToDateOnlyOrNull(r.contractStartDate);
+      const renewal = bool(r, "contractRenewal");
+      if (durationWeeks === null && rateType === null && rateAmountCents === null && startDate === null && !renewal) {
+        return null;
+      }
+      return { durationWeeks, rateType, rateAmountCents, startDate, renewal };
+    })(),
     preferredDate: dateToDateOnlyOrNull(r.preferredDate),
     matchedProLimit: num(r, "matchedProLimit"),
     // Prisma has no plaintext completionCode column — demo-only field.
@@ -813,6 +877,8 @@ export function rowsToStoreData(rows: Record<string, unknown[]>): StoreData {
     directoryClaims: list("directoryClaims").map(rowToDirectoryClaim),
     applications: list("applications").map(rowToApplication),
     servicePackages: list("servicePackages").map(rowToServicePackage),
+    contracts: list("contracts").map(rowToContract),
+    talentInvitations: list("talentInvitations").map(rowToTalentInvitation),
     jobPosts: list("jobPosts").map(rowToJobPost),
     jobPrivateDetails: list("jobPrivateDetails").map(rowToJobPrivateDetails),
     appointments: list("appointments").map(rowToAppointment),
@@ -833,7 +899,7 @@ export function rowsToStoreData(rows: Record<string, unknown[]>): StoreData {
   };
 }
 
-/** Empty StoreData skeleton (all 24 collections present, all empty). */
+/** Empty StoreData skeleton (all 26 collections present, all empty). */
 export function emptyStoreData(): StoreData {
   return {
     users: [],
@@ -843,6 +909,8 @@ export function emptyStoreData(): StoreData {
     directoryClaims: [],
     applications: [],
     servicePackages: [],
+    contracts: [],
+    talentInvitations: [],
     jobPosts: [],
     jobPrivateDetails: [],
     appointments: [],
@@ -928,6 +996,7 @@ export function talentProfileToPrisma(
     skillsArray: [...e.skillsArray],
     categories: [...e.categories],
     yearsExperience: e.yearsExperience,
+    availability: e.availability,
     serviceRadiusMiles: e.serviceRadiusMiles,
     locationLat: e.locationLat,
     locationLng: e.locationLng,
@@ -1010,6 +1079,38 @@ export function servicePackageToPrisma(
   };
 }
 
+export function contractToPrisma(e: Contract, mapId: IdMapper): Payload {
+  return {
+    id: mapId(e.id),
+    jobId: mapId(e.jobId),
+    employerId: mapId(e.employerId),
+    workerId: mapId(e.workerId),
+    durationWeeks: e.durationWeeks,
+    rateType: e.rateType,
+    rateAmountCents: e.rateAmountCents,
+    amountCents: e.amountCents,
+    startDate: dateOnlyToDateOrNull(e.startDate),
+    renewal: e.renewal,
+    status: e.status,
+    createdAt: isoToDate(e.createdAt),
+    endedAt: isoToDateOrNull(e.endedAt),
+  };
+}
+
+export function talentInvitationToPrisma(
+  e: TalentInvitation,
+  mapId: IdMapper,
+): Payload {
+  return {
+    id: mapId(e.id),
+    jobId: mapId(e.jobId),
+    talentId: mapId(e.talentId),
+    employerId: mapId(e.employerId),
+    status: e.status,
+    createdAt: isoToDate(e.createdAt),
+  };
+}
+
 export function jobPostToPrisma(e: JobPost, mapId: IdMapper): Payload {
   return {
     id: mapId(e.id),
@@ -1025,6 +1126,12 @@ export function jobPostToPrisma(e: JobPost, mapId: IdMapper): Payload {
     status: e.status,
     type: e.type,
     riskLevel: e.riskLevel,
+    // Phase D: contract terms — null for every non-CONTRACT post.
+    contractDurationWeeks: e.contractTerms?.durationWeeks ?? null,
+    contractRateType: e.contractTerms?.rateType ?? null,
+    contractRateAmountCents: e.contractTerms?.rateAmountCents ?? null,
+    contractStartDate: dateOnlyToDateOrNull(e.contractTerms?.startDate ?? null),
+    contractRenewal: e.contractTerms?.renewal ?? false,
     preferredDate: dateOnlyToDateOrNull(e.preferredDate),
     matchedProLimit: e.matchedProLimit,
     // NOTE: `completionCode` is intentionally stripped — Prisma has no such
@@ -1273,6 +1380,8 @@ export interface PrismaPayloads {
   directoryClaims: Payload[];
   applications: Payload[];
   servicePackages: Payload[];
+  contracts: Payload[];
+  talentInvitations: Payload[];
   jobPosts: Payload[];
   jobPrivateDetails: Payload[];
   appointments: Payload[];
@@ -1318,6 +1427,10 @@ export function storeToPrismaPayloads(
     applications: data.applications.map((e) => applicationToPrisma(e, mapId)),
     servicePackages: data.servicePackages.map((e) =>
       servicePackageToPrisma(e, mapId),
+    ),
+    contracts: data.contracts.map((e) => contractToPrisma(e, mapId)),
+    talentInvitations: data.talentInvitations.map((e) =>
+      talentInvitationToPrisma(e, mapId),
     ),
     jobPosts: data.jobPosts.map((e) => jobPostToPrisma(e, mapId)),
     jobPrivateDetails: data.jobPrivateDetails.map((e) =>

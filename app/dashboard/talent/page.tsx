@@ -1,17 +1,26 @@
 import Link from "next/link";
 import { requireRole } from "@/lib/session";
-import { applicationsForTalent, db, findJob, talentProfileByUserId, proRating } from "@/lib/store";
+import { applicationsForTalent, contractsForUser, db, findJob, invitationsForTalent, talentProfileByUserId, proRating } from "@/lib/store";
 import { computeLadderState, TRUST_LADDER_CAP_CENTS, TRUST_LADDER_JOBS_REQUIRED, TRUST_LADDER_MIN_AVG_RATING } from "@/lib/phase-c";
 import { categoryLabel } from "@/lib/config";
 import { money } from "@/lib/utils";
 import { TalentNav } from "@/components/DashNav";
-import { Empty, JobTypeBadge, StatusPill, Stars } from "@/components/ui";
+import { AvailabilityBadge, ContractBox, Empty, JobTypeBadge, StatusPill, Stars } from "@/components/ui";
+import { respondInvitationAction } from "@/app/actions";
 
-export default async function TalentDashboardPage() {
+export default async function TalentDashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ invite?: string }>;
+}) {
   const user = await requireRole("TALENT");
+  const sp = await searchParams;
   const p = talentProfileByUserId(user.id);
   const unread = db().notifications.filter((x) => x.userId === user.id && !x.read);
   const myApplications = applicationsForTalent(user.id);
+  // Phase D: pending invites to apply, and contracts where I'm the worker.
+  const myInvites = invitationsForTalent(user.id).filter((i) => i.status === "PENDING");
+  const myContracts = contractsForUser(user.id).filter((c) => c.workerId === user.id);
   // Phase C: gigs this talent took — ACCEPTED bids on GIG posts.
   const myGigs = db().bids
     .filter((b) => b.proId === user.id && b.status === "ACCEPTED")
@@ -41,6 +50,65 @@ export default async function TalentDashboardPage() {
         </section>
       )}
 
+      {/* Phase D — invites to apply. Accepting creates a normal
+          application; declining closes the invite and notifies the employer. */}
+      {myInvites.length > 0 && (
+        <section className="card mt-5 p-6">
+          <h2 className="font-bold text-slate-900">Invites to apply ({myInvites.length})</h2>
+          {sp.invite === "error" && (
+            <p className="mt-2 rounded-xl bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">That invite couldn&apos;t be answered — it may have been withdrawn or the post closed.</p>
+          )}
+          <ul className="mt-3 space-y-4">
+            {myInvites.map((inv) => {
+              const job = findJob(inv.jobId);
+              if (!job) return null;
+              return (
+                <li key={inv.id} className="rounded-xl border border-slate-200 p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <Link href={`/jobs/${job.id}`} className="font-semibold text-slate-900 hover:text-trust">{job.title}</Link>
+                    <span className="flex gap-1.5"><JobTypeBadge type={job.type} /><StatusPill status={job.status} /></span>
+                  </div>
+                  <p className="mt-1 text-sm text-slate-600">
+                    {categoryLabel(job.category)} · Budget {money(job.budgetMinCents)}–{money(job.budgetMaxCents)}
+                    {job.type === "CONTRACT" && job.contractTerms?.durationWeeks ? ` · ${job.contractTerms.durationWeeks} weeks` : ""}
+                  </p>
+                  <div className="mt-3 flex flex-col gap-3">
+                    <form action={respondInvitationAction} className="flex flex-col gap-2 rounded-xl bg-slate-50 p-3 sm:flex-row sm:items-end">
+                      <input type="hidden" name="invitationId" value={inv.id} />
+                      <input type="hidden" name="decision" value="ACCEPTED" />
+                      <div className="flex-1">
+                        <label className="label" htmlFor={`inv-amount-${inv.id}`}>Proposed amount ($) — optional</label>
+                        <input id={`inv-amount-${inv.id}`} name="proposedDollars" type="number" min="1" step="0.01" className="input" placeholder="Leave blank to discuss pay" />
+                      </div>
+                      <div className="flex-1">
+                        <label className="label" htmlFor={`inv-note-${inv.id}`}>Cover note — optional</label>
+                        <input id={`inv-note-${inv.id}`} name="coverNote" className="input" placeholder="A line about why you're a fit" />
+                      </div>
+                      <button type="submit" className="btn-action whitespace-nowrap">Accept &amp; apply</button>
+                    </form>
+                    <form action={respondInvitationAction}>
+                      <input type="hidden" name="invitationId" value={inv.id} />
+                      <input type="hidden" name="decision" value="DECLINED" />
+                      <button type="submit" className="btn-ghost text-sm">Decline</button>
+                    </form>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      {/* Phase D — my contracts. */}
+      {myContracts.length > 0 && (
+        <section className="mt-5 space-y-4">
+          <h2 className="text-lg font-bold text-slate-900">My contracts ({myContracts.length})</h2>
+          {myContracts.map((c) => (
+            <ContractBox key={c.id} contract={c} showEnd={c.status === "ACTIVE"} />
+          ))}
+        </section>
+      )}
+
       {!p ? (
         <div className="mt-5">
           <Empty title="No talent profile yet" body="Your account was created without a profile — contact support and we will set it up." />
@@ -55,8 +123,18 @@ export default async function TalentDashboardPage() {
                 {p.locationLabel} · {p.yearsExperience} yr{p.yearsExperience === 1 ? "" : "s"} experience
               </p>
             </div>
-            <Link href={`/talent/${p.id}`} className="btn-ghost text-sm">View public profile</Link>
+            <div className="flex flex-col items-end gap-2">
+              <AvailabilityBadge availability={p.availability} />
+              <Link href={`/talent/${p.id}`} className="btn-ghost text-sm">View public profile</Link>
+            </div>
           </div>
+          <p className="mt-3 text-xs text-slate-500">
+            {p.availability === "AVAILABLE"
+              ? "You show up in employer searches by default."
+              : p.availability === "ENGAGED"
+                ? "You are hidden from default employer searches while Engaged — change it on your profile page when you're free again."
+                : "You are hidden from employer searches while Not looking — change it on your profile page when you want work again."}
+          </p>
           <div className="mt-3 flex flex-wrap gap-1.5">
             {p.categories.map((c) => (
               <span key={c} className="rounded-full bg-trust-soft px-2.5 py-0.5 text-xs font-semibold text-trust">
@@ -158,7 +236,7 @@ export default async function TalentDashboardPage() {
         <ul className="mt-3 space-y-2 text-sm text-slate-600">
           <li>• <strong className="text-slate-800">Phase B — job posts &amp; applications (live):</strong> employers post jobs and you apply with your profile and resume.</li>
           <li>• <strong className="text-slate-800">Phase C — open gigs (live):</strong> take low-risk local tasks in one click, with escrow protecting every payment and the trust ladder lifting your cap as you earn reviews.</li>
-          <li>• <strong className="text-slate-800">Phase D — contracts &amp; talent search:</strong> employers search the full talent database by skill and location.</li>
+          <li>• <strong className="text-slate-800">Phase D — contracts &amp; talent search (live):</strong> employers search the full talent database by skill and location, invite you to apply, and contract work runs on the same escrow — set your availability on your profile page.</li>
         </ul>
       </section>
     </div>

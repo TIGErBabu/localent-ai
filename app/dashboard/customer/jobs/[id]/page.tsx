@@ -1,10 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireRole } from "@/lib/session";
-import { db, findJob, acceptedBid, bidsForJob, milestonesForJob, appointmentForJob, privateDetails, proName, milestone1Funded, applicationsForJob, findUser, talentProfileByUserId, proRating, completionCodeFromNotifications } from "@/lib/store";
+import { db, findJob, acceptedBid, bidsForJob, milestonesForJob, appointmentForJob, privateDetails, proName, milestone1Funded, applicationsForJob, findUser, talentProfileByUserId, proRating, completionCodeFromNotifications, contractForJobId, invitationsForJob } from "@/lib/store";
 import { money, fmtDate, fmtDateTime } from "@/lib/utils";
 import { config } from "@/lib/config";
-import { StatusPill, TierBadge, JobTypeBadge, RiskBadge, Stars } from "@/components/ui";
+import { StatusPill, TierBadge, JobTypeBadge, RiskBadge, Stars, ContractBox } from "@/components/ui";
 import { CustomerNav } from "@/components/DashNav";
 import Chat from "@/components/Chat";
 import { decideChangeOrderAction, confirmCompletionAction, openDisputeAction } from "@/app/actions";
@@ -31,6 +31,13 @@ export default async function CustomerJobPage({ params, searchParams }: { params
   const evidence = db().jobEvidence.filter((e) => e.jobId === job.id);
   const proProfile = bid ? db().companyProfiles.find((p) => p.userId === bid.proId) : undefined;
   const dispute = db().disputes.find((d) => d.jobId === job.id && d.status === "OPEN");
+  // Phase D: the contract (once accepted as a CONTRACT) and any pending
+  // invites the employer sent on this post.
+  const contract = contractForJobId(job.id);
+  const pendingInvites = invitationsForJob(job.id).filter((i) => i.status === "PENDING");
+  const invitedTalentIds = new Set(
+    db().talentInvitations.filter((i) => i.jobId === job.id && i.status === "ACCEPTED").map((i) => i.talentId),
+  );
 
   return (
     <div>
@@ -102,7 +109,9 @@ export default async function CustomerJobPage({ params, searchParams }: { params
                   const profile = talentProfileByUserId(a.talentId);
                   return (
                     <li key={a.id} className="rounded-xl bg-slate-50 px-4 py-3 text-sm">
-                      <p className="font-semibold text-slate-800">{talent?.name ?? "Talent"} · <span className="text-slate-500">{a.status}</span></p>
+                      <p className="font-semibold text-slate-800">{talent?.name ?? "Talent"} · <span className="text-slate-500">{a.status}</span>
+                        {invitedTalentIds.has(a.talentId) && <span className="ml-2 rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-bold text-indigo-800">Invited</span>}
+                      </p>
                       <p className="mt-0.5 line-clamp-2 text-slate-600">“{a.coverNote}”</p>
                       <p className="mt-1 text-slate-500">
                         {a.proposedAmountCents !== null ? `${money(a.proposedAmountCents)} proposed · ` : "Pay to discuss · "}
@@ -115,6 +124,25 @@ export default async function CustomerJobPage({ params, searchParams }: { params
               {job.status === "OPEN" && <Link href={`/jobs/${job.id}#applications`} className="btn-ghost mt-3 text-sm">Shortlist or accept →</Link>}
             </section>
           )}
+
+          {pendingInvites.length > 0 && (
+            <section className="card p-5">
+              <h3 className="font-bold text-slate-900">Invites waiting ({pendingInvites.length})</h3>
+              <ul className="mt-3 space-y-2">
+                {pendingInvites.map((i) => {
+                  const talent = findUser(i.talentId);
+                  return (
+                    <li key={i.id} className="rounded-xl bg-slate-50 px-4 py-3 text-sm">
+                      <p className="font-semibold text-slate-800">{talent?.name ?? "Talent"}</p>
+                      <p className="mt-0.5 text-slate-500">Invited {fmtDate(i.createdAt)} — waiting for them to accept and apply.</p>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+
+          {contract && <ContractBox contract={contract} showEnd={contract.status === "ACTIVE"} />}
 
           <section className="card p-5">
             <h3 className="font-bold text-slate-900">Appointment</h3>

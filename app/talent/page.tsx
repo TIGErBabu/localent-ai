@@ -2,18 +2,25 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { adapter, db, findUser } from "@/lib/store";
 import { categoryLabel, config, talentCategoryOptions } from "@/lib/config";
-import { matchesScope, normalizeSearchText, parseScope, scopeLabel, SEARCH_SCOPES } from "@/lib/utils";
-import { Empty } from "@/components/ui";
+import { parseScope, scopeLabel, SEARCH_SCOPES } from "@/lib/utils";
+import { searchTalent, type TalentSort } from "@/lib/phase-d";
+import { AvailabilityBadge, Empty, Stars } from "@/components/ui";
 
 export const metadata: Metadata = {
   title: `Find local talent in ${config.metro}`,
   description: "Browse Localent talent profiles — software developers, data analysts, engineers, tradespeople and local helpers in Gainesville and beyond.",
 };
 
+const SORT_OPTIONS: { value: TalentSort; label: string }[] = [
+  { value: "rating", label: "Highest rated" },
+  { value: "completed", label: "Most jobs done" },
+  { value: "newest", label: "Newest" },
+];
+
 export default async function TalentSearchPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; category?: string; scope?: string }>;
+  searchParams: Promise<{ q?: string; category?: string; group?: string; scope?: string; minYears?: string; availability?: string; sort?: string }>;
 }) {
   const sp = await searchParams;
   // Freshness gate: this page is public (no session), so unlike every other
@@ -26,31 +33,27 @@ export default async function TalentSearchPage({
   await adapter.ensureReady();
   const q = (sp.q ?? "").trim();
   const category = (sp.category ?? "").trim();
+  const group = (sp.group ?? "").trim();
   const scope = parseScope(sp.scope);
+  const minYears = Math.max(0, Number(sp.minYears ?? 0) || 0);
+  // Phase D: the employer search defaults to AVAILABLE talent only.
+  // "all" shows ENGAGED / NOT_LOOKING profiles too.
+  const availability = sp.availability === "all" ? "all" : "available";
+  const sort: TalentSort = sp.sort === "completed" || sp.sort === "newest" ? sp.sort : "rating";
   // Normalize so "AI Engineer", "ai-engineer" and "ai engineer" all match —
   // free-text skills, headline and custom categories are searched this way.
-  const needle = normalizeSearchText(q);
+  const results = searchTalent(db(), { q, category, group, scope, minYears, availability, sort });
 
-  const results = db().talentProfiles.filter((p) => {
-    if (category && !p.categories.includes(category)) return false;
-    if (!matchesScope(p.locationLat, p.locationLng, p.locationLabel, scope)) return false;
-    if (!needle) return true;
-    const user = findUser(p.userId);
-    const haystack = normalizeSearchText(
-      [
-        user?.name ?? "",
-        p.headline ?? "",
-        p.bio ?? "",
-        p.locationLabel,
-        ...p.skillsArray,
-        ...p.categories,
-        ...p.categories.map((c) => categoryLabel(c)),
-      ].join(" "),
-    );
-    return haystack.includes(needle);
-  });
-
-  const sorted = [...results].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const hasFilters = Boolean(q || category || group || scope !== "gainesville" || minYears || availability === "all" || sort !== "rating");
+  const groupLink = (g: string, label: string) => (
+    <Link
+      key={g || "all"}
+      href={g ? `/talent?group=${g}` : "/talent"}
+      className={`whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold ${group === g ? "bg-trust text-white" : "border border-slate-300 bg-white text-slate-600 hover:border-trust hover:text-trust"}`}
+    >
+      {label}
+    </Link>
+  );
 
   return (
     <div className="space-y-8">
@@ -58,13 +61,21 @@ export default async function TalentSearchPage({
         <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">Find local talent</h1>
         <p className="mt-1 text-slate-500">
           Software developers, data analysts, engineers, tradespeople and local helpers in {config.metro} —
-          and further afield when you widen the search.
+          and further afield when you widen the search. Search shows available talent by default.
         </p>
       </section>
 
-      <form method="GET" action="/talent" className="card flex flex-col gap-3 p-4 lg:flex-row lg:items-end">
+      <nav className="flex gap-2 overflow-x-auto pb-1" aria-label="Browse by group">
+        {groupLink("", "All talent")}
+        {groupLink("tech", "Software & tech")}
+        {groupLink("home", "Home services")}
+        {groupLink("general", "General work")}
+      </nav>
+
+      <form method="GET" action="/talent" className="card flex flex-col gap-3 p-4 lg:flex-row lg:items-end lg:flex-wrap">
+        {group && <input type="hidden" name="group" value={group} />}
         <div className="flex-1">
-          <label className="label" htmlFor="talent-q">Search</label>
+          <label className="label" htmlFor="talent-q">Skills or keyword</label>
           <input
             id="talent-q"
             name="q"
@@ -74,7 +85,7 @@ export default async function TalentSearchPage({
             className="input"
           />
         </div>
-        <div className="lg:w-60">
+        <div className="lg:w-56">
           <label className="label" htmlFor="talent-category">Category</label>
           <select id="talent-category" name="category" defaultValue={category} className="input">
             <option value="">All categories</option>
@@ -83,7 +94,7 @@ export default async function TalentSearchPage({
             ))}
           </select>
         </div>
-        <div className="lg:w-56">
+        <div className="lg:w-48">
           <label className="label" htmlFor="talent-scope">Where</label>
           <select id="talent-scope" name="scope" defaultValue={scope} className="input">
             {SEARCH_SCOPES.map((s) => (
@@ -91,54 +102,87 @@ export default async function TalentSearchPage({
             ))}
           </select>
         </div>
+        <div className="lg:w-36">
+          <label className="label" htmlFor="talent-min-years">Min. experience</label>
+          <select id="talent-min-years" name="minYears" defaultValue={minYears ? String(minYears) : ""} className="input">
+            <option value="">Any</option>
+            <option value="1">1+ years</option>
+            <option value="3">3+ years</option>
+            <option value="5">5+ years</option>
+            <option value="10">10+ years</option>
+          </select>
+        </div>
+        <div className="lg:w-44">
+          <label className="label" htmlFor="talent-availability">Availability</label>
+          <select id="talent-availability" name="availability" defaultValue={availability} className="input">
+            <option value="available">Available only</option>
+            <option value="all">Show all</option>
+          </select>
+        </div>
+        <div className="lg:w-44">
+          <label className="label" htmlFor="talent-sort">Sort by</label>
+          <select id="talent-sort" name="sort" defaultValue={sort} className="input">
+            {SORT_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>{o.label}</option>
+            ))}
+          </select>
+        </div>
         <button type="submit" className="btn-action">Search</button>
-        {(q || category || scope !== "gainesville") && (
+        {hasFilters && (
           <Link href="/talent" className="btn-ghost">Clear</Link>
         )}
       </form>
 
       <p className="text-sm text-slate-500" aria-live="polite">
-        {sorted.length} talent profile{sorted.length === 1 ? "" : "s"} found
+        {results.length} talent profile{results.length === 1 ? "" : "s"} found
+        {group === "tech" ? " in Software & tech" : ""}
         {category ? ` in ${categoryLabel(category)}` : ""}
-        {q ? ` matching “${q}”` : ""} · {scopeLabel(scope)}
+        {q ? ` matching “${q}”` : ""}
+        {minYears ? ` · ${minYears}+ years` : ""}
+        {availability === "all" ? " · all availability" : " · available now"}
+        {` · ${scopeLabel(scope)}`}
       </p>
 
-      {sorted.length === 0 ? (
+      {results.length === 0 ? (
         <Empty
           title="No talent matches that search"
           body="Try a broader keyword, a different category, or widen the search area — new profiles join every week."
         />
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
-          {sorted.map((p) => {
-            const user = findUser(p.userId);
-            return (
-              <Link key={p.id} href={`/talent/${p.id}`} className="card group p-5 transition hover:border-trust">
+          {results.map(({ profile: p, user, rating, completedJobs }) => (
+            <Link key={p.id} href={`/talent/${p.id}`} className="card group p-5 transition hover:border-trust">
+              <div className="flex flex-wrap items-start justify-between gap-2">
                 <h2 className="font-bold text-slate-900">{user?.name ?? "Localent talent"}</h2>
-                {p.headline && <p className="mt-1 text-sm font-medium text-slate-700">{p.headline}</p>}
-                {p.bio && <p className="mt-2 line-clamp-2 text-sm text-slate-500">{p.bio}</p>}
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {p.categories.map((c) => (
-                    <span key={c} className="rounded-full bg-trust-soft px-2.5 py-0.5 text-xs font-semibold text-trust">
-                      {categoryLabel(c)}
-                    </span>
-                  ))}
-                  {p.skillsArray.slice(0, 6).map((skill) => (
-                    <span key={skill} className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
-                      {skill}
-                    </span>
-                  ))}
-                </div>
-                <p className="mt-3 text-sm text-slate-500">
-                  {p.locationLabel} · {p.yearsExperience} yr{p.yearsExperience === 1 ? "" : "s"} experience · Serves {p.serviceRadiusMiles} mi radius
-                  {p.resumeFileName ? " · Resume on file" : ""}
-                </p>
-                <span className="mt-3 inline-block text-sm font-semibold text-trust group-hover:underline">
-                  View profile →
-                </span>
-              </Link>
-            );
-          })}
+                <AvailabilityBadge availability={p.availability} />
+              </div>
+              {p.headline && <p className="mt-1 text-sm font-medium text-slate-700">{p.headline}</p>}
+              <p className="mt-2 text-sm text-slate-500">
+                <Stars value={rating.avg} count={rating.count} />
+                {completedJobs > 0 && <span> · {completedJobs} job{completedJobs === 1 ? "" : "s"} done</span>}
+              </p>
+              {p.bio && <p className="mt-2 line-clamp-2 text-sm text-slate-500">{p.bio}</p>}
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {p.categories.map((c) => (
+                  <span key={c} className="rounded-full bg-trust-soft px-2.5 py-0.5 text-xs font-semibold text-trust">
+                    {categoryLabel(c)}
+                  </span>
+                ))}
+                {p.skillsArray.slice(0, 6).map((skill) => (
+                  <span key={skill} className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+                    {skill}
+                  </span>
+                ))}
+              </div>
+              <p className="mt-3 text-sm text-slate-500">
+                {p.locationLabel} · {p.yearsExperience} yr{p.yearsExperience === 1 ? "" : "s"} experience · Serves {p.serviceRadiusMiles} mi radius
+                {p.resumeFileName ? " · Resume on file" : ""}
+              </p>
+              <span className="mt-3 inline-block text-sm font-semibold text-trust group-hover:underline">
+                View profile →
+              </span>
+            </Link>
+          ))}
         </div>
       )}
 

@@ -39,6 +39,7 @@ export function AdminNav({ active }: { active: string }) {
     ["Reports", "/admin/reports", "reports"],
     ["Users", "/admin/users", "users"],
     ["Jobs", "/admin/jobs", "jobs"],
+    ["Contracts", "/admin/contracts", "contracts"],
     ["Payments", "/admin/payments", "payments"],
   ] as const;
   return <DashNavShell items={items} active={active} />;

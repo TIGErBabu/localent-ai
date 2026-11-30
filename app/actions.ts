@@ -7,9 +7,10 @@ import { getSessionUser } from "@/lib/session";
 import { issueSession, revokeAllSessions, revokeSession } from "@/lib/auth";
 import { REFRESH_COOKIE } from "@/lib/cookies";
 import { hashPassword, sha256Hex, verifyPassword } from "@/lib/password";
-import { adapter, db, findJob, findUserByEmail, acceptedBid, milestonesForJob, notify, audit, matchProsForJob, matchTalentForJob, profileByUserId, talentProfileByUserId, directoryListingById, milestone1Funded, findApplication, findPackage, applicationsForJob } from "@/lib/store";
+import { adapter, db, findJob, findUserByEmail, acceptedBid, milestonesForJob, notify, audit, matchProsForJob, matchTalentForJob, profileByUserId, talentProfileByUserId, directoryListingById, milestone1Funded, findApplication, findPackage, applicationsForJob, findContract, findInvitation } from "@/lib/store";
 import { acceptApplicationInStore, acceptBidInStore, bookPackageInStore, canBidOnJob, createPackageInStore, parseJobType, setApplicationStatusInStore, submitApplicationInStore, validatePackageInput, JOB_TYPE_LABELS } from "@/lib/phase-b";
 import { takeGigInStore, bidGateReason } from "@/lib/phase-c";
+import { completeContractForJob, endContractInStore, maybeCreateContract, parseAvailability, parseContractTerms, respondInvitationInStore, sendInvitationInStore, terminateContractForJob } from "@/lib/phase-d";
 import { canChat, isJobCustomer, isJobPro } from "@/lib/policy";
 import { computeSplit, maskContacts, milestoneShare, money, nowIso, roundCoord, slugify, uid, GAINESVILLE_CENTER } from "@/lib/utils";
 import { deleteResumeFile, uploadResume, validateResumeFile } from "@/lib/storage";
@@ -114,7 +115,7 @@ export async function registerTalentAction(fd: FormData) {
   db().talentProfiles.push({
     id: uid("tp"), userId: user.id, headline: s(fd, "headline") || null, bio: s(fd, "bio") || null,
     skillsArray: skills, categories: categories.length ? categories : ["software-developer"],
-    yearsExperience: Math.max(0, n(fd, "years") || 0),
+    yearsExperience: Math.max(0, n(fd, "years") || 0), availability: "AVAILABLE",
     serviceRadiusMiles: 25, locationLat: GAINESVILLE_CENTER.lat, locationLng: GAINESVILLE_CENTER.lng,
     locationLabel: config.metro, resumeStorageKey: null, resumeFileName: null, resumeUploadedAt: null, createdAt: nowIso(),
   });
@@ -131,6 +132,11 @@ export async function updateTalentProfileAction(fd: FormData) {
   const categories = mergeTalentCategories(fd.getAll("categories").map(String), s(fd, "customCategories"));
   if (categories.length) p.categories = categories;
   p.yearsExperience = Math.max(0, n(fd, "years") || 0);
+  // Phase D: talent-set availability — the employer search defaults to
+  // AVAILABLE only, so this is the switch that takes a profile in or out
+  // of default search results.
+  const availability = parseAvailability(s(fd, "availability"));
+  if (availability) p.availability = availability;
   const radius = n(fd, "radius");
   if ([15, 25, 50].includes(radius)) p.serviceRadiusMiles = radius;
   await persist();
@@ -229,12 +235,26 @@ export async function postJobAction(fd: FormData) {
   // handyman) honour the poster's pick; every other category follows the
   // category — open categories default SIMPLE, licensed ones LICENSED.
   const riskLevel = resolveRiskLevelForPost(s(fd, "category"), s(fd, "riskLevel"));
+  // Phase D: CONTRACT posts carry contract terms (all optional — duration,
+  // rate, start, renewal). Any other type carries contractTerms: null.
+  let contractTerms = null;
+  if (type === "CONTRACT") {
+    const parsed = parseContractTerms({
+      durationWeeks: s(fd, "durationWeeks") || null,
+      rateType: s(fd, "rateType") || null,
+      rateAmountDollars: s(fd, "rateAmountDollars") || null,
+      startDate: s(fd, "startDate") || null,
+      renewal: fd.get("renewal") ? "on" : null,
+    });
+    if (!parsed.ok) redirect("/dashboard/customer/jobs/new?error=terms");
+    contractTerms = parsed.terms;
+  }
   const job = {
     id: jobId, customerId: user.id, title: s(fd, "title"), category: s(fd, "category"),
     description: s(fd, "description"), budgetMinCents: Math.round(n(fd, "budgetMin") * 100),
     budgetMaxCents: Math.round(n(fd, "budgetMax") * 100),
     locationLat: roundCoord(29.6516 + (Math.random() - 0.5) * 0.04), locationLng: roundCoord(-82.3248 + (Math.random() - 0.5) * 0.04),
-    locationLabel: `${config.metro} (approx.)`, status: "OPEN" as const, type, riskLevel, preferredDate: s(fd, "preferredDate") || null,
+    locationLabel: `${config.metro} (approx.)`, status: "OPEN" as const, type, riskLevel, contractTerms, preferredDate: s(fd, "preferredDate") || null,
     matchedProLimit: config.matchedProLimit, completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: nowIso(),
   };
   db().jobPosts.push(job);
@@ -296,6 +316,11 @@ export async function acceptBidAction(fd: FormData) {
   // Single-accepted-bid invariant (partial unique index in production schema)
   // + 30/70 milestones, shared with the application-accept path (lib/phase-b.ts).
   acceptBidInStore(db(), job, bid);
+  // Phase D: accepting a CONTRACT post creates the Contract (terms
+  // snapshotted from the post, first-period value = accepted bid total).
+  // GIG/JOB accepts return null here and change nothing.
+  const contract = maybeCreateContract(db(), job, bid);
+  if (contract) notify(bid.proId, "SYSTEM", `Your contract for “${job.title}” is now active. The first period is escrowed 30/70 like any other job.`, job.id);
   notify(bid.proId, "SYSTEM", `Your bid was accepted for “${job.title}”. Waiting on the customer to fund the deposit.`, job.id);
   await persist();
   redirect(`/dashboard/customer/jobs/${job.id}/pay`);
@@ -350,9 +375,73 @@ export async function acceptApplicationAction(fd: FormData) {
   if (!app || !job || !isJobCustomer(user, job)) redirect("/dashboard/customer");
   const res = acceptApplicationInStore(db(), job, app);
   if (!res.ok) redirect(`/dashboard/customer/jobs/${job.id}?apps=error`);
+  // Phase D: accepting a CONTRACT application creates the Contract.
+  const contract = maybeCreateContract(db(), job, res.bid);
+  if (contract) notify(app.talentId, "SYSTEM", `Your contract for “${job.title}” is now active. The first period is escrowed 30/70 like any other job.`, job.id);
   notify(app.talentId, "SYSTEM", `Your application was accepted for “${job.title}”. Waiting on the employer to fund the deposit.`, job.id);
   await persist();
   redirect(`/dashboard/customer/jobs/${job.id}/pay`);
+}
+
+// ─── Invites to apply (Phase D) ──────────────────────────────────────────────
+// An employer invites a talent to one of their OPEN JOB/CONTRACT posts.
+// The talent accepts → a normal Application (cover note "Invited by the
+// employer") → the normal shortlist/accept flow. Declining closes the
+// invite and notifies the employer. No direct hire — the application
+// paper trail stays intact.
+export async function sendInvitationAction(fd: FormData) {
+  const user = await me();
+  const job = findJob(s(fd, "jobId"));
+  if (!job || user.role !== "CUSTOMER") redirect("/dashboard/customer");
+  const res = sendInvitationInStore(db(), job, user, s(fd, "talentId"));
+  if (!res.ok) redirect(`/talent/${s(fd, "talentProfileId")}?invite=error`);
+  notify(s(fd, "talentId"), "SYSTEM", `${user.name} invited you to apply to “${job.title}”.`, job.id);
+  await persist();
+  redirect(`/talent/${s(fd, "talentProfileId")}?invite=sent`);
+}
+export async function respondInvitationAction(fd: FormData) {
+  const user = await me();
+  if (user.role !== "TALENT") redirect("/jobs");
+  const invitation = findInvitation(s(fd, "invitationId"));
+  if (!invitation) redirect("/dashboard/talent");
+  const decision = s(fd, "decision") === "ACCEPTED" ? "ACCEPTED" : "DECLINED";
+  const amountRaw = s(fd, "proposedDollars");
+  const res = respondInvitationInStore(db(), invitation, user, decision, {
+    proposedAmountCents: amountRaw ? Math.round(Number(amountRaw) * 100) : null,
+    coverNote: s(fd, "coverNote"),
+  });
+  if (!res.ok) redirect("/dashboard/talent?invite=error");
+  const job = findJob(invitation.jobId);
+  if (job) {
+    notify(
+      invitation.employerId,
+      "SYSTEM",
+      decision === "ACCEPTED"
+        ? `${user.name} accepted your invite and applied to “${job.title}”.`
+        : `${user.name} declined your invite to “${job.title}”.`,
+      job.id,
+    );
+  }
+  await persist();
+  redirect(decision === "ACCEPTED" ? `/jobs/${invitation.jobId}?applied=1` : "/dashboard/talent?invite=declined");
+}
+
+// ─── Contracts (Phase D) ─────────────────────────────────────────────────────
+// Either party ends an ACTIVE contract early. The contract alone moves to
+// TERMINATED — the job and any held escrow are untouched (settled via
+// dispute or completion, as before), so ending early can never silently
+// release or refund money.
+export async function endContractAction(fd: FormData) {
+  const user = await me();
+  const contract = findContract(s(fd, "contractId"));
+  if (!contract) redirect("/dashboard/customer");
+  const res = endContractInStore(db(), contract, user);
+  if (!res.ok) redirect(`/dashboard/customer/jobs/${contract.jobId}?contract=error`);
+  const otherId = user.id === contract.employerId ? contract.workerId : contract.employerId;
+  const job = findJob(contract.jobId);
+  notify(otherId, "SYSTEM", `${user.name} ended the contract for “${job?.title ?? "your job"}” early. Held escrow is settled via dispute or completion, as before.`, contract.jobId);
+  await persist();
+  redirect(user.role === "PRO" ? `/dashboard/pro/jobs/${contract.jobId}` : user.role === "TALENT" ? `/jobs/${contract.jobId}` : `/dashboard/customer/jobs/${contract.jobId}`);
 }
 
 // ─── Open gigs (Phase C) ─────────────────────────────────────────────────────
@@ -679,6 +768,9 @@ export async function confirmCompletionAction(fd: FormData) {
   job.status = "COMPLETED";
   const appt = db().appointments.find((a) => a.jobId === job.id);
   if (appt) appt.status = "DONE";
+  // Phase D: a completed CONTRACT job completes its contract with it, so
+  // the review flow runs on a COMPLETED contract.
+  completeContractForJob(db(), job);
   await persist();
   redirect(`/dashboard/customer/jobs/${job.id}/review`);
 }
@@ -822,11 +914,15 @@ export async function adminResolveDisputeAction(fd: FormData) {
     }
     job.status = "COMPLETED";
     d.status = "RESOLVED_RELEASE";
+    // Phase D: releasing a CONTRACT job completes its contract.
+    completeContractForJob(db(), job);
     audit(admin, "RESOLVE_DISPUTE_RELEASE", "DISPUTE", d.id, "Held escrow released to pro.");
   } else {
     for (const ms of milestonesForJob(job.id)) await refundMilestone(ms.id);
     job.status = "CANCELLED";
     d.status = "RESOLVED_REFUND";
+    // Phase D: refunding a CONTRACT job terminates its contract.
+    terminateContractForJob(db(), job);
     audit(admin, "RESOLVE_DISPUTE_REFUND", "DISPUTE", d.id, "Held escrow refunded to customer.");
   }
   d.resolution = s(fd, "note") || (release ? "Released to pro after review." : "Refunded to customer after review.");

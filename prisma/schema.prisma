@@ -67,6 +67,37 @@ enum RiskLevel {
   LICENSED
 }
 
+// Phase D: whether a talent is currently open to work. Talent sets this
+// themselves; the employer search defaults to AVAILABLE only.
+enum AvailabilityStatus {
+  AVAILABLE
+  ENGAGED
+  NOT_LOOKING
+}
+
+// Phase D: how a CONTRACT post bills its rate — one fixed project price,
+// or a monthly retainer. The accepted amount is escrowed 30/70 exactly as
+// today; the contract's first-period value IS the escrowed value. No
+// invoicing, no hourly billing.
+enum RateType {
+  FIXED
+  MONTHLY
+}
+
+// Phase D: lifecycle of a Contract record (created on CONTRACT acceptance).
+enum ContractStatus {
+  ACTIVE
+  COMPLETED
+  TERMINATED
+}
+
+// Phase D: lifecycle of an employer → talent invite to apply.
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
 enum BidStatus {
   PENDING
   ACCEPTED
@@ -155,6 +186,10 @@ model User {
   evidenceUploaded JobEvidence[]
   directoryListingsClaimed DirectoryListing[] @relation("DirectoryClaimOwner")
   directoryClaims  DirectoryClaim[]
+  contractsAsEmployer Contract[] @relation("ContractEmployer")
+  contractsAsWorker   Contract[] @relation("ContractWorker")
+  invitationsSent     TalentInvitation[] @relation("InvitationEmployer")
+  invitationsReceived TalentInvitation[] @relation("InvitationTalent")
 
   @@map("users")
 }
@@ -199,6 +234,7 @@ model TalentProfile {
   skillsArray        String[] @map("skills_array")
   categories         String[]
   yearsExperience    Int      @default(0) @map("years_experience")
+  availability       AvailabilityStatus @default(AVAILABLE) // Phase D: talent-set; search defaults to AVAILABLE only.
   serviceRadiusMiles Int      @default(25) @map("service_radius_miles")
   locationLat        Decimal  @map("location_lat") @db.Decimal(10, 7)
   locationLng        Decimal  @map("location_lng") @db.Decimal(10, 7)
@@ -278,6 +314,14 @@ model JobPost {
   status           JobStatus @default(OPEN)
   type             JobType   @default(GIG)
   riskLevel        RiskLevel @default(LICENSED) @map("risk_level") // Phase C: SIMPLE = open to anyone, LICENSED = verified pros only. Existing rows backfill LICENSED (all pro-bid gigs today).
+  // Phase D: contract terms, meaningful only when type = CONTRACT.
+  // durationWeeks / rateAmountCents / startDate may be null (poster left
+  // them open); renewal defaults false.
+  contractDurationWeeks   Int?      @map("contract_duration_weeks")
+  contractRateType        RateType? @map("contract_rate_type")
+  contractRateAmountCents Int?      @map("contract_rate_amount_cents")
+  contractStartDate       DateTime? @map("contract_start_date") @db.Date
+  contractRenewal         Boolean   @default(false) @map("contract_renewal")
   preferredDate    DateTime? @map("preferred_date") @db.Date
   matchedProLimit  Int       @default(5) @map("matched_pro_limit")
   completionCodeHash String? @map("completion_code_hash")
@@ -287,6 +331,8 @@ model JobPost {
   privateDetails JobPrivateDetails?
   bids           Bid[]
   applications   Application[]
+  contract       Contract?
+  invitations    TalentInvitation[]
   messages       ChatMessage[]
   reviews        Review[]
   appointment    Appointment?
@@ -385,6 +431,59 @@ model Application {
   @@unique([jobId, talentId])
   @@index([jobId, status])
   @@map("applications")
+}
+
+// Phase D — a contract, created when a CONTRACT post is accepted (bid or
+// application). Terms are snapshotted from the post at acceptance; the
+// escrowed first-period value is the accepted bid amount, so the money
+// path is the same 30/70 milestone flow as every other post. No new money
+// machinery, no invoicing, no hourly billing. End date is computed
+// (startDate + durationWeeks) in lib/phase-d.ts. A contract moves to
+// COMPLETED when its job completes, or to TERMINATED when either party
+// ends it early (held escrow is still settled via dispute/completion).
+model Contract {
+  id              String         @id @default(uuid()) @db.Uuid
+  jobId           String         @unique @map("job_id") @db.Uuid
+  job             JobPost        @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  employerId      String         @map("employer_id") @db.Uuid
+  employer        User           @relation("ContractEmployer", fields: [employerId], references: [id])
+  workerId        String         @map("worker_id") @db.Uuid
+  worker          User           @relation("ContractWorker", fields: [workerId], references: [id])
+  durationWeeks   Int?           @map("duration_weeks")
+  rateType        RateType?
+  rateAmountCents Int?           @map("rate_amount_cents")
+  amountCents     Int            @map("amount_cents") // escrowed first-period value = accepted bid total
+  startDate       DateTime?      @map("start_date") @db.Date
+  renewal         Boolean        @default(false)
+  status          ContractStatus @default(ACTIVE)
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  endedAt         DateTime?      @map("ended_at") @db.Timestamptz(6)
+
+  @@index([employerId, status])
+  @@index([workerId, status])
+  @@map("contracts")
+}
+
+// Phase D — an employer invites a talent to apply to one of their open
+// JOB/CONTRACT posts. Accepting creates a normal Application (cover note
+// "Invited by the employer") and the normal shortlist/accept flow runs;
+// declining closes the invite and notifies the employer. One invite per
+// job+talent.
+model TalentInvitation {
+  id         String           @id @default(uuid()) @db.Uuid
+  jobId      String           @map("job_id") @db.Uuid
+  job        JobPost          @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  talentId   String           @map("talent_id") @db.Uuid
+  talent     User             @relation("InvitationTalent", fields: [talentId], references: [id])
+  employerId String           @map("employer_id") @db.Uuid
+  employer   User             @relation("InvitationEmployer", fields: [employerId], references: [id])
+  status     InvitationStatus @default(PENDING)
+  createdAt  DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([jobId, talentId])
+  @@index([talentId, status])
+  @@index([jobId, status])
+  @@map("talent_invitations")
 }
 
 // Phase B — fixed-price package template (pro-only). "Book now" creates a

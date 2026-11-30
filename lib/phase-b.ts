@@ -233,6 +233,8 @@ export function bookPackageInStore(
     // already the worker), so the risk level is inert here — still set it
     // from the category so the row is honest.
     riskLevel: defaultRiskLevelForCategory(pkg.category),
+    // Package bookings are always GIG posts — no contract terms.
+    contractTerms: null,
     preferredDate: input.preferredDate, matchedProLimit: config.matchedProLimit,
     completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: nowIso(),
   };

@@ -1,13 +1,14 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getSessionUser } from "@/lib/session";
-import { adapter, db, findJob, findUser, acceptedBid, applicationsForJob, applicationForJobTalent, bidsForJob, milestonesForJob, talentProfileByUserId, milestone1Funded, proRating, profileByUserId } from "@/lib/store";
+import { adapter, db, findJob, findUser, acceptedBid, applicationsForJob, applicationForJobTalent, bidsForJob, milestonesForJob, talentProfileByUserId, milestone1Funded, proRating, profileByUserId, contractForJobId } from "@/lib/store";
 import { canApplyToJob, canBidOnJob } from "@/lib/phase-b";
 import { budgetMidpointCents, takeEligibility } from "@/lib/phase-c";
 import { canChat, canSeeAddress, isJobCustomer, isJobPro } from "@/lib/policy";
 import { categoryLabel } from "@/lib/config";
 import { money, fmtDate } from "@/lib/utils";
-import { Empty, JobTypeBadge, RiskBadge, Stars, StatusPill, TierBadge } from "@/components/ui";
+import { Empty, ContractBox, JobTypeBadge, RiskBadge, Stars, StatusPill, TierBadge } from "@/components/ui";
+import { RATE_TYPE_LABELS } from "@/lib/types";
 import Chat from "@/components/Chat";
 import { acceptApplicationAction, declineApplicationAction, shortlistApplicationAction, submitApplicationAction, takeGigAction, checkInAction, addEvidenceAction, requestCompletionAction } from "@/app/actions";
 
@@ -46,6 +47,12 @@ export default async function JobDetailPage({
   const workerUser = bid ? findUser(bid.proId) : undefined;
   const workerProfile = bid ? profileByUserId(bid.proId) : undefined;
   const workerRating = bid ? proRating(bid.proId) : { avg: 0, count: 0 };
+  // Phase D: the contract (if this post was accepted as a CONTRACT) and
+  // which applications came from an employer invite.
+  const contract = contractForJobId(job.id);
+  const invitedTalentIds = new Set(
+    db().talentInvitations.filter((i) => i.jobId === job.id && i.status === "ACCEPTED").map((i) => i.talentId),
+  );
 
   return (
     <div className="space-y-6">
@@ -87,6 +94,17 @@ export default async function JobDetailPage({
           {job.type === "GIG" && job.riskLevel === "LICENSED" && " · One-off task — verified pros bid."}
           <br />Paid through milestone escrow: 30% deposit, then the balance on completion. Your money is only released when the work is confirmed done.
         </p>
+        {/* Phase D: contract terms on the post, when the poster set them. */}
+        {job.type === "CONTRACT" && job.contractTerms && (
+          <p className="mt-2 text-sm text-slate-600">
+            <span className="font-semibold text-slate-800">Contract terms:</span>{" "}
+            {job.contractTerms.durationWeeks !== null && `${job.contractTerms.durationWeeks} weeks · `}
+            {job.contractTerms.rateType && `${RATE_TYPE_LABELS[job.contractTerms.rateType]} · `}
+            {job.contractTerms.rateAmountCents !== null && `${money(job.contractTerms.rateAmountCents)}${job.contractTerms.rateType === "MONTHLY" ? " / month" : ""} · `}
+            {job.contractTerms.startDate && `starts ${job.contractTerms.startDate} · `}
+            {job.contractTerms.renewal ? "renewal possible" : "no renewal"}
+          </p>
+        )}
         {bid && (
           <p className="mt-2 text-sm text-slate-600">
             Accepted: {money(bid.totalAmountCents)} — worker receives {money(bid.netPayoutCents)} after the {bid.proCommissionRateBps / 100}% commission. Service fee: {money(bid.customerFeeCents)}.
@@ -106,6 +124,12 @@ export default async function JobDetailPage({
           </ul>
         )}
       </section>
+
+      {/* Phase D: the contract, once this post is accepted as a CONTRACT.
+          Owner and worker only — it names the escrowed first-period value. */}
+      {contract && (isOwner || isWorker) && (
+        <ContractBox contract={contract} showEnd={contract.status === "ACTIVE"} />
+      )}
 
       {/* ── Talent: apply ─────────────────────────────────────────────── */}
       {canApply && !isOwner && !isWorker && (
@@ -240,6 +264,9 @@ export default async function JobDetailPage({
                         </p>
                       </div>
                       <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-600">{a.status}</span>
+                      {invitedTalentIds.has(a.talentId) && (
+                        <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-bold text-indigo-800">Invited</span>
+                      )}
                     </div>
                     <p className="mt-2 text-sm text-slate-600">“{a.coverNote}”</p>
                     {a.proposedAmountCents !== null && <p className="mt-1 text-sm">Proposed amount: <span className="font-semibold">{money(a.proposedAmountCents)}</span></p>}

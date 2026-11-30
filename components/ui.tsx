@@ -1,4 +1,8 @@
-import type { JobStatus, JobType, RiskLevel, VerificationTier } from "@/lib/types";
+import type { AvailabilityStatus, Contract, ContractStatus, JobStatus, JobType, RiskLevel, VerificationTier } from "@/lib/types";
+import { AVAILABILITY_LABELS, RATE_TYPE_LABELS } from "@/lib/types";
+import { contractEndDate } from "@/lib/phase-d";
+import { money } from "@/lib/utils";
+import { endContractAction } from "@/app/actions";
 
 export function Stars({ value, count }: { value: number; count?: number }) {
   if (!count) return <span className="text-sm text-slate-500">New on Localent</span>;
@@ -47,6 +51,61 @@ export function RiskBadge({ riskLevel }: { riskLevel: RiskLevel }) {
     <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">Open to anyone</span>
   ) : (
     <span className="inline-flex rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-600">Verified pros only</span>
+  );
+}
+// Phase D: talent availability — talent-set; the employer search defaults
+// to AVAILABLE only.
+const AVAILABILITY_STYLES: Record<AvailabilityStatus, string> = {
+  AVAILABLE: "bg-emerald-100 text-emerald-800",
+  ENGAGED: "bg-amber-100 text-amber-800",
+  NOT_LOOKING: "bg-slate-200 text-slate-600",
+};
+export function AvailabilityBadge({ availability }: { availability: AvailabilityStatus }) {
+  return <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${AVAILABILITY_STYLES[availability]}`}>{AVAILABILITY_LABELS[availability]}</span>;
+}
+// Phase D: contract lifecycle.
+const CONTRACT_STATUS_STYLES: Record<ContractStatus, string> = {
+  ACTIVE: "bg-emerald-100 text-emerald-800",
+  COMPLETED: "bg-trust-soft text-trust",
+  TERMINATED: "bg-slate-200 text-slate-600",
+};
+export function ContractStatusPill({ status }: { status: ContractStatus }) {
+  return <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${CONTRACT_STATUS_STYLES[status]}`}>{status}</span>;
+}
+// Phase D: one contract, rendered the same everywhere it appears
+// (customer job page, worker job page, dashboards). Terms are the snapshot
+// taken at acceptance; amountCents is the escrowed first-period value.
+export function ContractBox({ contract, showEnd }: { contract: Contract; showEnd?: boolean }) {
+  const endDate = contractEndDate(contract);
+  return (
+    <section className="card p-5" aria-label="Contract">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-bold text-slate-900">Contract</h2>
+        <ContractStatusPill status={contract.status} />
+      </div>
+      <dl className="mt-3 space-y-1.5 text-sm text-slate-700">
+        <div className="flex justify-between gap-4"><dt className="text-slate-500">First-period value (escrowed 30/70)</dt><dd className="font-semibold text-slate-900">{money(contract.amountCents)}</dd></div>
+        {contract.durationWeeks !== null && <div className="flex justify-between gap-4"><dt className="text-slate-500">Duration</dt><dd className="font-semibold text-slate-900">{contract.durationWeeks} week{contract.durationWeeks === 1 ? "" : "s"}</dd></div>}
+        {contract.rateType && <div className="flex justify-between gap-4"><dt className="text-slate-500">Rate type</dt><dd className="font-semibold text-slate-900">{RATE_TYPE_LABELS[contract.rateType]}</dd></div>}
+        {contract.rateAmountCents !== null && <div className="flex justify-between gap-4"><dt className="text-slate-500">Agreed rate</dt><dd className="font-semibold text-slate-900">{money(contract.rateAmountCents)}{contract.rateType === "MONTHLY" ? " / month" : ""}</dd></div>}
+        {contract.startDate && <div className="flex justify-between gap-4"><dt className="text-slate-500">Start date</dt><dd className="font-semibold text-slate-900">{contract.startDate}</dd></div>}
+        {endDate && <div className="flex justify-between gap-4"><dt className="text-slate-500">End date</dt><dd className="font-semibold text-slate-900">{endDate}</dd></div>}
+        <div className="flex justify-between gap-4"><dt className="text-slate-500">Renewal</dt><dd className="font-semibold text-slate-900">{contract.renewal ? "Yes — a new period is funded the same way" : "No"}</dd></div>
+      </dl>
+      {contract.status === "ACTIVE" && showEnd && (
+        <form action={endContractAction} className="mt-4 border-t border-slate-200 pt-4">
+          <input type="hidden" name="contractId" value={contract.id} />
+          <p className="text-xs text-slate-500">Ending early stops the contract. Held escrow is settled via dispute or completion, as before — ending early never releases or refunds money by itself.</p>
+          <button type="submit" className="btn-ghost mt-2">End contract early</button>
+        </form>
+      )}
+      {contract.status === "COMPLETED" && (
+        <p className="mt-3 text-sm text-slate-500">Completed{contract.endedAt ? ` ${contract.endedAt.slice(0, 10)}` : ""} — the normal completion and review flow ran on this contract.</p>
+      )}
+      {contract.status === "TERMINATED" && (
+        <p className="mt-3 text-sm text-slate-500">Ended early{contract.endedAt ? ` ${contract.endedAt.slice(0, 10)}` : ""}.</p>
+      )}
+    </section>
   );
 }
 export function Empty({ title, body }: { title: string; body: string }) {

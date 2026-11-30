@@ -51,6 +51,12 @@
 //     bids from pros below VERIFIED_PRO, server-side, on BOTH bid paths
 //     (observed live 2026-11-29: a tier-NONE pro's $200 bid on an
 //     electrical gig sat PENDING). SIMPLE gigs stay open to any pro.
+// 10. Phase D: contracts + searchable talent database — contract terms
+//     parsing (duration/rate/start/renewal), employer search (skill,
+//     category, group, min years, availability default AVAILABLE, sort),
+//     invite → accept → application → accept → ACTIVE contract with the
+//     same 30/70 milestones, contract completion/termination hooks, and
+//     the snapshot diff for the two new tables.
 
 import { PrismaDataAdapter } from "../lib/prisma-adapter";
 import { categoryLabel, defaultRiskLevelForCategory, resolveRiskLevelForPost, talentCategoryOptions } from "../lib/config";
@@ -58,6 +64,7 @@ import { computeSplit, milestoneShare, normalizeSearchText, splitAcrossMilestone
 import { buildSeed } from "../lib/seed";
 import {
   acceptApplicationInStore,
+  acceptBidInStore,
   bookPackageInStore,
   submitApplicationInStore,
 } from "../lib/phase-b";
@@ -72,10 +79,23 @@ import {
 } from "../lib/phase-c";
 import { completionCodeFromNotifications, matchTalentForJob } from "../lib/store";
 import {
+  completeContractForJob,
+  contractEndDate,
+  emptyContractTerms,
+  endContractInStore,
+  maybeCreateContract,
+  parseContractTerms,
+  respondInvitationInStore,
+  searchTalent,
+  sendInvitationInStore,
+  terminateContractForJob,
+} from "../lib/phase-d";
+import {
   computeStoreDiff,
   DELEGATE_BY_KEY,
   emptyStoreData,
   rowIdField,
+  rowsToStoreData,
   type PrismaClientLike,
   type PrismaDelegate,
   type Row,
@@ -221,7 +241,7 @@ function diffTests() {
     id: "j1", customerId: "u1", title: "Leak", category: "plumbing",
     description: "d", budgetMinCents: 100, budgetMaxCents: 200,
     locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
-    status: "OPEN", type: "GIG", riskLevel: "LICENSED", preferredDate: "2026-11-20", matchedProLimit: 5,
+    status: "OPEN", type: "GIG", riskLevel: "LICENSED", contractTerms: null, preferredDate: "2026-11-20", matchedProLimit: 5,
     completionCode: null, completionCodeHash: null,
     completionRequestedAt: null, createdAt: "2026-11-16T10:00:00.000Z",
   });
@@ -282,7 +302,7 @@ function diffTests() {
   phaseA.talentProfiles.push({
     id: "tp1", userId: "u1", headline: "Dev", bio: null,
     skillsArray: ["TypeScript"], categories: ["software-developer"],
-    yearsExperience: 3, serviceRadiusMiles: 25,
+    yearsExperience: 3, availability: "AVAILABLE", serviceRadiusMiles: 25,
     locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
     resumeStorageKey: "demo://resumes/u1/resume.pdf", resumeFileName: "resume.pdf",
     resumeUploadedAt: "2026-11-16T10:00:00.000Z", createdAt: "2026-11-16T10:00:00.000Z",
@@ -605,6 +625,7 @@ function talentProfileRow(id: string, userId: string, categories: string[]): Row
     skillsArray: ["Python", "TypeScript"],
     categories: [...categories],
     yearsExperience: 0,
+    availability: "AVAILABLE",
     serviceRadiusMiles: 25,
     locationLat: 29.6516, locationLng: -82.3248, locationLabel: "Gainesville, FL",
     resumeStorageKey: null, resumeFileName: null, resumeUploadedAt: null,
@@ -726,7 +747,7 @@ function phaseBDiffTests() {
     id: "j1", customerId: "u1", title: "Hire a dev", category: "software-developer",
     description: "d", budgetMinCents: 400000, budgetMaxCents: 600000,
     locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
-    status: "OPEN", type: "JOB", riskLevel: "LICENSED", preferredDate: "2026-12-07", matchedProLimit: 5,
+    status: "OPEN", type: "JOB", riskLevel: "LICENSED", contractTerms: null, preferredDate: "2026-12-07", matchedProLimit: 5,
     completionCode: null, completionCodeHash: null,
     completionRequestedAt: null, createdAt: "2026-11-16T10:00:00.000Z",
   });
@@ -803,8 +824,17 @@ function phaseBFlowTests() {
   const job = store.jobPosts.find((j) => j.id === "job-dev-hire")!;
   check("demo JOB post seeded as type JOB, OPEN", job.type === "JOB" && job.status === "OPEN");
   check(
-    "all pre-existing seed jobs are GIG",
-    store.jobPosts.filter((j) => j.id !== "job-dev-hire").every((j) => j.type === "GIG"),
+    "all pre-existing seed jobs are GIG (besides the demo JOB + CONTRACT posts)",
+    store.jobPosts.filter((j) => j.id !== "job-dev-hire" && j.id !== "job-contract-dev").every((j) => j.type === "GIG"),
+  );
+  const contractDemo = store.jobPosts.find((j) => j.id === "job-contract-dev")!;
+  check(
+    "demo CONTRACT post seeded with 12-week FIXED terms + a pending invite to Alex",
+    contractDemo.type === "CONTRACT" && contractDemo.status === "OPEN" &&
+    contractDemo.contractTerms?.durationWeeks === 12 && contractDemo.contractTerms?.rateType === "FIXED" &&
+    contractDemo.contractTerms?.rateAmountCents === 750000 && contractDemo.contractTerms?.startDate === "2026-12-07" &&
+    contractDemo.contractTerms?.renewal === true &&
+    store.talentInvitations.some((i) => i.id === "inv-demo-contract" && i.jobId === "job-contract-dev" && i.talentId === "u-talent-dev" && i.status === "PENDING"),
   );
   const talentDev = store.users.find((u) => u.id === "u-talent-dev")!;
   const talentData = store.users.find((u) => u.id === "u-talent-data")!;
@@ -1008,6 +1038,8 @@ async function main() {
   phaseCFlowTests();
   completionCodeTests();
   bidGateTests();
+  phaseDDiffTests();
+  phaseDFlowTests();
   if (failures > 0) {
     console.error(`\n${failures} check(s) FAILED`);
     process.exit(1);
@@ -1029,7 +1061,7 @@ function phaseCDiffTests() {
     id: "j1", customerId: "u1", title: "Move boxes", category: "moving",
     description: "d", budgetMinCents: 8000, budgetMaxCents: 14000,
     locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
-    status: "OPEN", type: "GIG", riskLevel: "LICENSED", preferredDate: "2026-12-03", matchedProLimit: 5,
+    status: "OPEN", type: "GIG", riskLevel: "LICENSED", contractTerms: null, preferredDate: "2026-12-03", matchedProLimit: 5,
     completionCode: null, completionCodeHash: null,
     completionRequestedAt: null, createdAt: "2026-11-16T10:00:00.000Z",
   });
@@ -1063,7 +1095,7 @@ function ladderStore(jobs: number, rating: number | null, openDispute: boolean):
       id: jobId, customerId: "u-cust", title: `Done job ${i}`, category: "moving",
       description: "d", budgetMinCents: 8000, budgetMaxCents: 14000,
       locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
-      status: "COMPLETED", type: "GIG", riskLevel: "SIMPLE", preferredDate: null, matchedProLimit: 5,
+      status: "COMPLETED", type: "GIG", riskLevel: "SIMPLE", contractTerms: null, preferredDate: null, matchedProLimit: 5,
       completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: ISO,
     });
     store.bids.push({
@@ -1203,7 +1235,7 @@ function phaseCFlowTests() {
     id: "job-big", customerId: "u-cust", title: "Big clean", category: "cleaning",
     description: "d", budgetMinCents: 18000, budgetMaxCents: 26000,
     locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
-    status: "OPEN", type: "GIG", riskLevel: "SIMPLE", preferredDate: null, matchedProLimit: 5,
+    status: "OPEN", type: "GIG", riskLevel: "SIMPLE", contractTerms: null, preferredDate: null, matchedProLimit: 5,
     completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: ISO,
   };
   liftedStore.jobPosts.push(liftedJob);
@@ -1300,7 +1332,7 @@ function bidGateTests() {
     id, customerId: "u-cust", title: `Gig ${id}`, category: "electrical",
     description: "d", budgetMinCents: 15000, budgetMaxCents: 30000,
     locationLat: 29.64, locationLng: -82.32, locationLabel: "Gainesville, FL",
-    status: "OPEN", type, riskLevel, preferredDate: null, matchedProLimit: 5,
+    status: "OPEN", type, riskLevel, contractTerms: null, preferredDate: null, matchedProLimit: 5,
     completionCode: null, completionCodeHash: null,
     completionRequestedAt: null, createdAt: ISO,
   });
@@ -1335,6 +1367,419 @@ function bidGateTests() {
   const moving = seed.jobPosts.find((j) => j.id === "job-moving-help")!;
   check("seed: BrightSpark (NONE) may bid on SIMPLE job-moving-help",
     bidGateReason(moving, tierOf("u-pro-brightspark")) === null);
+}
+
+// ─── Part 10: Phase D (contracts + searchable talent database) ─────────────
+
+function phaseDDiffTests() {
+  console.log("Phase D diff (contracts + talentInvitations + availability + contractTerms):");
+  const base: StoreData = emptyStoreData();
+  base.users.push({
+    id: "u1", email: "a@test.dev", passwordHash: "h", role: "CUSTOMER",
+    name: "A", phoneNumber: null, phoneVerified: false,
+    createdAt: "2026-11-16T10:00:00.000Z",
+  });
+  base.jobPosts.push({
+    id: "j1", customerId: "u1", title: "Rebuild booking flow", category: "software-developer",
+    description: "d", budgetMinCents: 600000, budgetMaxCents: 900000,
+    locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
+    status: "OPEN", type: "CONTRACT", riskLevel: "LICENSED", contractTerms: null, preferredDate: "2026-12-07", matchedProLimit: 5,
+    completionCode: null, completionCodeHash: null,
+    completionRequestedAt: null, createdAt: "2026-11-16T10:00:00.000Z",
+  });
+  const totalOps = (d: ReturnType<typeof computeStoreDiff>) =>
+    Object.values(d).reduce(
+      (n, t) => n + t.upserts.length + t.deleteIds.length,
+      0,
+    );
+
+  const withContract = structuredClone(base);
+  withContract.contracts.push({
+    id: "ctr1", jobId: "j1", employerId: "u1", workerId: "u-talent",
+    durationWeeks: 12, rateType: "FIXED", rateAmountCents: 750000, amountCents: 750000,
+    startDate: "2026-12-07", renewal: true, status: "ACTIVE",
+    createdAt: "2026-11-16T10:00:00.000Z", endedAt: null,
+  });
+  const d1 = computeStoreDiff(base, withContract);
+  check(
+    "new contract row → exactly one upsert in contracts",
+    d1.contracts.upserts.length === 1 && totalOps(d1) === 1,
+  );
+
+  const withInvite = structuredClone(base);
+  withInvite.talentInvitations.push({
+    id: "inv1", jobId: "j1", talentId: "u-talent", employerId: "u1",
+    status: "PENDING", createdAt: "2026-11-16T10:00:00.000Z",
+  });
+  const d2 = computeStoreDiff(base, withInvite);
+  check(
+    "new invitation row → exactly one upsert in talentInvitations",
+    d2.talentInvitations.upserts.length === 1 && totalOps(d2) === 1,
+  );
+
+  const flipped = structuredClone(base);
+  flipped.talentProfiles.push({
+    id: "tp1", userId: "u1", headline: "Dev", bio: null,
+    skillsArray: ["TypeScript"], categories: ["software-developer"],
+    yearsExperience: 5, availability: "ENGAGED", serviceRadiusMiles: 25,
+    locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
+    resumeStorageKey: null, resumeFileName: null, resumeUploadedAt: null, createdAt: "2026-11-16T10:00:00.000Z",
+  });
+  const d3 = computeStoreDiff(base, flipped);
+  check(
+    "new talent profile with availability → exactly one upsert in talentProfiles",
+    d3.talentProfiles.upserts.length === 1 && totalOps(d3) === 1,
+  );
+  const engaged = structuredClone(flipped);
+  engaged.talentProfiles[0].availability = "AVAILABLE";
+  const d4 = computeStoreDiff(flipped, engaged);
+  check(
+    "availability flip ENGAGED→AVAILABLE → exactly one upsert, nothing else",
+    d4.talentProfiles.upserts.length === 1 && totalOps(d4) === 1,
+  );
+
+  const withTerms = structuredClone(base);
+  withTerms.jobPosts[0].contractTerms = {
+    durationWeeks: 12, rateType: "FIXED", rateAmountCents: 750000,
+    startDate: "2026-12-07", renewal: true,
+  };
+  const d5 = computeStoreDiff(base, withTerms);
+  check(
+    "contract terms set on a post → exactly one upsert in jobPosts",
+    d5.jobPosts.upserts.length === 1 && totalOps(d5) === 1,
+  );
+
+  // Row → store mapping for the new tables (Prisma column names in).
+  const mapped = rowsToStoreData({
+    contracts: [{
+      id: "ctr1", jobId: "j1", employerId: "u1", workerId: "u-talent",
+      durationWeeks: 12, rateType: "FIXED", rateAmountCents: 750000, amountCents: 750000,
+      startDate: new Date("2026-12-07T12:00:00.000Z"), renewal: true, status: "ACTIVE",
+      createdAt: new Date("2026-11-16T10:00:00.000Z"), endedAt: null,
+    }],
+    talentInvitations: [{
+      id: "inv1", jobId: "j1", talentId: "u-talent", employerId: "u1",
+      status: "PENDING", createdAt: new Date("2026-11-16T10:00:00.000Z"),
+    }],
+    talentProfiles: [{
+      id: "tp1", userId: "u1", headline: "Dev", bio: null,
+      skillsArray: ["TypeScript"], categories: ["software-developer"],
+      yearsExperience: 5, availability: "ENGAGED", serviceRadiusMiles: 25,
+      locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
+      resumeStorageKey: null, resumeFileName: null, resumeUploadedAt: null,
+      createdAt: new Date("2026-11-16T10:00:00.000Z"),
+    }],
+    jobPosts: [{
+      id: "j1", customerId: "u1", title: "Rebuild booking flow", category: "software-developer",
+      description: "d", budgetMinCents: 600000, budgetMaxCents: 900000,
+      locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
+      status: "OPEN", type: "CONTRACT", riskLevel: "LICENSED",
+      contractDurationWeeks: 12, contractRateType: "FIXED", contractRateAmountCents: 750000,
+      contractStartDate: new Date("2026-12-07T12:00:00.000Z"), contractRenewal: true,
+      preferredDate: new Date("2026-12-07T12:00:00.000Z"), matchedProLimit: 5,
+      completionCodeHash: null, completionRequestedAt: null,
+      createdAt: new Date("2026-11-16T10:00:00.000Z"),
+    }],
+  });
+  check("rowToContract maps the snapshot fields",
+    mapped.contracts[0]?.amountCents === 750000 && mapped.contracts[0]?.status === "ACTIVE" && mapped.contracts[0]?.startDate === "2026-12-07");
+  check("rowToTalentInvitation maps status PENDING",
+    mapped.talentInvitations[0]?.status === "PENDING" && mapped.talentInvitations[0]?.talentId === "u-talent");
+  check("rowToTalentProfile reads availability ENGAGED",
+    mapped.talentProfiles[0]?.availability === "ENGAGED");
+  check("rowToJobPost rebuilds contractTerms from the five columns",
+    mapped.jobPosts[0]?.contractTerms?.durationWeeks === 12 &&
+    mapped.jobPosts[0]?.contractTerms?.rateType === "FIXED" &&
+    mapped.jobPosts[0]?.contractTerms?.rateAmountCents === 750000 &&
+    mapped.jobPosts[0]?.contractTerms?.startDate === "2026-12-07" &&
+    mapped.jobPosts[0]?.contractTerms?.renewal === true);
+  // All-null terms columns read back as contractTerms: null.
+  const noTerms = rowsToStoreData({
+    jobPosts: [{
+      id: "j2", customerId: "u1", title: "Leak", category: "plumbing",
+      description: "d", budgetMinCents: 15000, budgetMaxCents: 30000,
+      locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
+      status: "OPEN", type: "GIG", riskLevel: "LICENSED",
+      contractDurationWeeks: null, contractRateType: null, contractRateAmountCents: null,
+      contractStartDate: null, contractRenewal: false,
+      preferredDate: null, matchedProLimit: 5,
+      completionCodeHash: null, completionRequestedAt: null,
+      createdAt: new Date("2026-11-16T10:00:00.000Z"),
+    }],
+  });
+  check("all-null contract columns → contractTerms null",
+    noTerms.jobPosts[0]?.contractTerms === null);
+}
+
+// Synthetic store for the Phase D flows: an employer, two talent profiles
+// (Alex AVAILABLE 5yrs TypeScript/Python; Riley ENGAGED 3yrs SQL/Tableau),
+// a verified pro, a CONTRACT post with terms, a JOB post and a GIG post.
+function phaseDStore(): StoreData {
+  const store = emptyStoreData();
+  store.users.push(
+    { id: "u-cust", email: "c@test.dev", passwordHash: "h", role: "CUSTOMER", name: "Maya", phoneNumber: null, phoneVerified: false, createdAt: ISO },
+    { id: "u-alex", email: "alex@test.dev", passwordHash: "h", role: "TALENT", name: "Alex Morgan", phoneNumber: null, phoneVerified: false, createdAt: ISO },
+    { id: "u-riley", email: "riley@test.dev", passwordHash: "h", role: "TALENT", name: "Riley Chen", phoneNumber: null, phoneVerified: false, createdAt: ISO },
+    { id: "u-pro", email: "pro@test.dev", passwordHash: "h", role: "PRO", name: "FlowRight", phoneNumber: null, phoneVerified: false, createdAt: ISO },
+  );
+  store.talentProfiles.push(
+    {
+      id: "tp-alex", userId: "u-alex", headline: "Full-stack developer", bio: "React + Node",
+      skillsArray: ["TypeScript", "React", "Python"], categories: ["software-developer"],
+      yearsExperience: 5, availability: "AVAILABLE", serviceRadiusMiles: 25,
+      locationLat: 29.6516, locationLng: -82.3248, locationLabel: "Downtown Gainesville",
+      resumeStorageKey: "demo://resumes/u-alex/resume.pdf", resumeFileName: "alex-resume.pdf",
+      resumeUploadedAt: ISO, createdAt: ISO,
+    },
+    {
+      id: "tp-riley", userId: "u-riley", headline: "Data analyst", bio: "Dashboards",
+      skillsArray: ["SQL", "Python", "Tableau"], categories: ["data-analyst"],
+      yearsExperience: 3, availability: "ENGAGED", serviceRadiusMiles: 25,
+      locationLat: 29.642, locationLng: -82.312, locationLabel: "Midtown Gainesville",
+      resumeStorageKey: null, resumeFileName: null, resumeUploadedAt: null, createdAt: ISO,
+    },
+  );
+  store.companyProfiles.push({
+    id: "cp-pro", userId: "u-pro", businessName: "FlowRight Plumbing LLC", slug: "flowright",
+    skillsArray: ["plumbing"], bio: null, portfolioUrls: [], isVerified: true,
+    verificationTier: "VERIFIED_PRO", backgroundCheckStatus: "PASSED",
+    licenceNumber: "TEST-LIC-2026", licenceTrade: "Plumbing", licenceState: "FL",
+    serviceRadiusMiles: 25, locationLat: 29.65, locationLng: -82.32,
+    locationLabel: "Gainesville, FL", responseTimeHours: 4, yearsInBusiness: 5, createdAt: ISO,
+  });
+  const post = (id: string, type: "GIG" | "JOB" | "CONTRACT", category: string, min: number, max: number, terms: StoreData["jobPosts"][number]["contractTerms"]): void => {
+    store.jobPosts.push({
+      id, customerId: "u-cust", title: `${type} ${id}`, category,
+      description: "d", budgetMinCents: min, budgetMaxCents: max,
+      locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
+      status: "OPEN", type, riskLevel: "LICENSED", contractTerms: terms, preferredDate: null, matchedProLimit: 5,
+      completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: ISO,
+    });
+  };
+  post("job-contract", "CONTRACT", "software-developer", 600000, 900000, {
+    durationWeeks: 12, rateType: "FIXED", rateAmountCents: 750000,
+    startDate: "2026-12-07", renewal: true,
+  });
+  post("job-hire", "JOB", "software-developer", 400000, 600000, null);
+  post("job-gig", "GIG", "plumbing", 15000, 30000, null);
+  return store;
+}
+
+function phaseDFlowTests() {
+  console.log("Phase D flows (terms, search, invite, contract):");
+
+  // ── Terms parsing ──
+  const full = parseContractTerms({ durationWeeks: "12", rateType: "FIXED", rateAmountDollars: "7500", startDate: "2026-12-07", renewal: "on" });
+  check("parseContractTerms: full form input → terms, dollars→cents",
+    full.ok && full.terms?.durationWeeks === 12 && full.terms?.rateType === "FIXED" &&
+    full.terms?.rateAmountCents === 750000 && full.terms?.startDate === "2026-12-07" && full.terms?.renewal === true);
+  const empty = parseContractTerms({});
+  check("parseContractTerms: nothing supplied → null terms",
+    empty.ok && empty.terms === null);
+  check("parseContractTerms: duration 0 rejected", !parseContractTerms({ durationWeeks: 0 }).ok);
+  check("parseContractTerms: duration 105 rejected", !parseContractTerms({ durationWeeks: 105 }).ok);
+  check("parseContractTerms: bad rate type rejected", !parseContractTerms({ rateType: "HOURLY" }).ok);
+  check("parseContractTerms: bad start date rejected", !parseContractTerms({ startDate: "2026-02-30" }).ok);
+  check("parseContractTerms: zero rate rejected", !parseContractTerms({ rateAmountCents: 0 }).ok);
+  const apiTerms = parseContractTerms({ durationWeeks: 8, rateType: "monthly", rateAmountCents: 200000 });
+  check("parseContractTerms: API shape (cents + lowercase rate) works",
+    apiTerms.ok && apiTerms.terms?.rateType === "MONTHLY" && apiTerms.terms?.rateAmountCents === 200000 && apiTerms.terms?.renewal === false);
+  check("emptyContractTerms is all-null / renewal false",
+    JSON.stringify(emptyContractTerms()) === JSON.stringify({ durationWeeks: null, rateType: null, rateAmountCents: null, startDate: null, renewal: false }));
+  check("contractEndDate: 12 weeks from 2026-12-07 → 2027-03-01",
+    contractEndDate({ startDate: "2026-12-07", durationWeeks: 12 }) === "2027-03-01");
+  check("contractEndDate: missing start or duration → null",
+    contractEndDate({ startDate: null, durationWeeks: 12 }) === null &&
+    contractEndDate({ startDate: "2026-12-07", durationWeeks: null }) === null);
+
+  // ── Employer search ──
+  const s = phaseDStore();
+  const def = searchTalent(s, {});
+  check("search default: AVAILABLE only — Alex found, Riley (ENGAGED) hidden",
+    def.length === 1 && def[0].profile.id === "tp-alex");
+  const all = searchTalent(s, { availability: "all" });
+  check("search availability=all: both profiles",
+    all.length === 2);
+  check("search skill 'tableau': 0 by default, 1 with all",
+    searchTalent(s, { q: "tableau" }).length === 0 &&
+    searchTalent(s, { q: "tableau", availability: "all" }).length === 1);
+  check("search skill 'react': Alex only",
+    searchTalent(s, { q: "react", availability: "all" }).length === 1 &&
+    searchTalent(s, { q: "react", availability: "all" })[0].profile.id === "tp-alex");
+  check("search minYears 5: Alex only (5yrs), Riley (3yrs) out",
+    searchTalent(s, { minYears: 5, availability: "all" }).length === 1);
+  check("search category data-analyst: Riley only",
+    searchTalent(s, { category: "data-analyst", availability: "all" }).length === 1 &&
+    searchTalent(s, { category: "data-analyst", availability: "all" })[0].profile.id === "tp-riley");
+  check("search group tech: both (both tech categories)",
+    searchTalent(s, { group: "tech", availability: "all" }).length === 2);
+  check("search group home: neither (no home talent in store)",
+    searchTalent(s, { group: "home", availability: "all" }).length === 0);
+  // Rating sort: Riley has a 5★ review, Alex none — Riley first on "rating".
+  s.reviews.push({ id: "rev-riley", jobId: "job-gig", customerId: "u-cust", proId: "u-riley", ratingValue: 5, reviewText: "great", createdAt: ISO });
+  const byRating = searchTalent(s, { availability: "all", sort: "rating" });
+  check("sort rating: reviewed Riley (5★) above unreviewed Alex",
+    byRating[0].profile.id === "tp-riley" && byRating[0].rating.avg === 5 && byRating[0].rating.count === 1);
+  // Completed sort: Alex has one completed job, Riley none — Alex first.
+  s.jobPosts.push({
+    id: "job-done", customerId: "u-cust", title: "Done", category: "software-developer",
+    description: "d", budgetMinCents: 10000, budgetMaxCents: 20000,
+    locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
+    status: "COMPLETED", type: "JOB", riskLevel: "LICENSED", contractTerms: null, preferredDate: null, matchedProLimit: 5,
+    completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: ISO,
+  });
+  s.bids.push({
+    id: "bid-done", jobId: "job-done", proId: "u-alex", totalAmountCents: 15000,
+    proCommissionRateBps: 1000, proCommissionCents: 1500, customerFeeRateBps: 500,
+    customerFeeCents: 750, netPayoutCents: 13500, proposalText: "done",
+    status: "ACCEPTED", expiresAt: ISO, createdAt: ISO,
+  });
+  const byCompleted = searchTalent(s, { availability: "all", sort: "completed" });
+  check("sort completed: Alex (1 done) above Riley (0 done), count carried",
+    byCompleted[0].profile.id === "tp-alex" && byCompleted[0].completedJobs === 1 && byCompleted[1].completedJobs === 0);
+
+  // ── Invite to apply ──
+  const invStore = phaseDStore();
+  const employer = invStore.users.find((u) => u.id === "u-cust")!;
+  const alex = invStore.users.find((u) => u.id === "u-alex")!;
+  const riley = invStore.users.find((u) => u.id === "u-riley")!;
+  const jobHire = invStore.jobPosts.find((j) => j.id === "job-hire")!;
+  const jobGig = invStore.jobPosts.find((j) => j.id === "job-gig")!;
+  const sent = sendInvitationInStore(invStore, jobHire, employer, "u-alex");
+  check("invite: employer invites Alex to the JOB post",
+    sent.ok && sent.invitation.status === "PENDING");
+  check("invite: duplicate invite to the same post rejected",
+    !sendInvitationInStore(invStore, jobHire, employer, "u-alex").ok);
+  check("invite: GIG post takes no invites",
+    !sendInvitationInStore(invStore, jobGig, employer, "u-alex").ok);
+  check("invite: non-owner cannot invite",
+    !sendInvitationInStore(invStore, jobHire, alex, "u-riley").ok);
+  check("invite: unknown talent rejected",
+    !sendInvitationInStore(invStore, jobHire, employer, "u-nope").ok);
+  if (sent.ok) {
+    const invitation = sent.invitation;
+    const accepted = respondInvitationInStore(invStore, invitation, alex, "ACCEPTED", { proposedAmountCents: 500000 });
+    check("invite accept: creates a normal Application at the proposed amount",
+      accepted.ok && accepted.application?.status === "PENDING" && accepted.application?.proposedAmountCents === 500000 &&
+      accepted.application?.coverNote === "Invited by the employer to apply." &&
+      invitation.status === "ACCEPTED");
+    check("invite accept twice: already answered",
+      !respondInvitationInStore(invStore, invitation, alex, "ACCEPTED").ok);
+    check("invite accept by the wrong talent rejected",
+      !respondInvitationInStore(invStore, invitation, riley, "ACCEPTED").ok);
+  }
+  const sent2 = sendInvitationInStore(invStore, jobHire, employer, "u-riley");
+  if (sent2.ok) {
+    const invitation2 = sent2.invitation;
+    const declined = respondInvitationInStore(invStore, invitation2, riley, "DECLINED");
+    check("invite decline: closes the invite, no application created",
+      declined.ok && invitation2.status === "DECLINED" &&
+      !invStore.applications.some((a) => a.talentId === "u-riley"));
+  }
+
+  // ── Contract on application accept (CONTRACT post) ──
+  const cStore = phaseDStore();
+  const cAlex = cStore.users.find((u) => u.id === "u-alex")!;
+  const cJob = cStore.jobPosts.find((j) => j.id === "job-contract")!;
+  const applied = submitApplicationInStore(cStore, cJob, cAlex, { coverNote: "12-week build, happy to start Dec 7.", proposedAmountCents: 750000 });
+  check("contract flow: talent applies to the CONTRACT post", applied.ok);
+  if (applied.ok) {
+    const acceptedApp = acceptApplicationInStore(cStore, cJob, applied.application);
+    check("contract flow: employer accepts → ACCEPTED bid at $7,500",
+      acceptedApp.ok && acceptedApp.bid.totalAmountCents === 750000 && acceptedApp.bid.status === "ACCEPTED");
+    const milestones = cStore.paymentMilestones.filter((m) => m.jobId === cJob.id).sort((a, b) => a.seq - b.seq);
+    check("contract flow: 30/70 milestones exact ($2,250 / $5,250)",
+      milestones.length === 2 && milestones[0].amountCents === 225000 && milestones[1].amountCents === 525000);
+    if (acceptedApp.ok) {
+      const contract = maybeCreateContract(cStore, cJob, acceptedApp.bid);
+      check("contract flow: Contract ACTIVE, terms snapshotted, first-period value = accepted amount",
+        !!contract && contract.status === "ACTIVE" && contract.amountCents === 750000 &&
+        contract.durationWeeks === 12 && contract.rateType === "FIXED" && contract.rateAmountCents === 750000 &&
+        contract.startDate === "2026-12-07" && contract.renewal === true &&
+        contract.employerId === "u-cust" && contract.workerId === "u-alex");
+      check("contract flow: end date 2027-03-01",
+        contract !== null && contractEndDate(contract) === "2027-03-01");
+      check("contract flow: second create returns the same contract (idempotent)",
+        maybeCreateContract(cStore, cJob, acceptedApp.bid)?.id === contract?.id &&
+        cStore.contracts.length === 1);
+      const completed = completeContractForJob(cStore, { ...cJob, status: "COMPLETED" });
+      check("contract flow: job completion completes the contract",
+        completed?.status === "COMPLETED" && !!completed.endedAt);
+      check("contract flow: completing an already-closed contract → null",
+        completeContractForJob(cStore, cJob) === null);
+    }
+  }
+
+  // ── Contract on bid accept (CONTRACT post, pro bid) ──
+  const bStore = phaseDStore();
+  const bJob = bStore.jobPosts.find((j) => j.id === "job-contract")!;
+  const bPro = bStore.users.find((u) => u.id === "u-pro")!;
+  bStore.bids.push({
+    id: "bid-pro", jobId: "job-contract", proId: "u-pro", totalAmountCents: 800000,
+    proCommissionRateBps: 1000, proCommissionCents: 80000, customerFeeRateBps: 500,
+    customerFeeCents: 40000, netPayoutCents: 720000, proposalText: "we can build it",
+    status: "PENDING", expiresAt: ISO, createdAt: ISO,
+  });
+  const proBid = bStore.bids.find((b) => b.id === "bid-pro")!;
+  acceptBidInStore(bStore, bJob, proBid);
+  const proContract = maybeCreateContract(bStore, bJob, proBid);
+  check("contract flow (bid): pro bid accept creates an ACTIVE contract at $8,000",
+    !!proContract && proContract.status === "ACTIVE" && proContract.amountCents === 800000 &&
+    proContract.workerId === "u-pro" && proContract.durationWeeks === 12);
+
+  // ── No contract for JOB/GIG accepts ──
+  const jStore = phaseDStore();
+  const jJob = jStore.jobPosts.find((j) => j.id === "job-hire")!;
+  const jAlex = jStore.users.find((u) => u.id === "u-alex")!;
+  const jApplied = submitApplicationInStore(jStore, jJob, jAlex, { coverNote: "Interested.", proposedAmountCents: 500000 });
+  if (jApplied.ok) {
+    const jAccepted = acceptApplicationInStore(jStore, jJob, jApplied.application);
+    check("no contract for a JOB accept",
+      jAccepted.ok && maybeCreateContract(jStore, jJob, jAccepted.bid) === null && jStore.contracts.length === 0);
+  } else {
+    check("no contract for a JOB accept (apply failed)", false, jApplied.error);
+  }
+
+  // ── Early termination ──
+  const tStore = phaseDStore();
+  const tJob = tStore.jobPosts.find((j) => j.id === "job-contract")!;
+  const tAlex = tStore.users.find((u) => u.id === "u-alex")!;
+  const tApplied = submitApplicationInStore(tStore, tJob, tAlex, { coverNote: "ok", proposedAmountCents: 750000 });
+  if (tApplied.ok) {
+    const tAccepted = acceptApplicationInStore(tStore, tJob, tApplied.application);
+    if (tAccepted.ok) {
+      const tContract = maybeCreateContract(tStore, tJob, tAccepted.bid)!;
+      const stranger = tStore.users.find((u) => u.id === "u-riley")!;
+      check("end contract: a stranger cannot end it",
+        !endContractInStore(tStore, tContract, stranger).ok);
+      check("end contract: the worker ends it early → TERMINATED",
+        endContractInStore(tStore, tContract, tAlex).ok && tContract.status === "TERMINATED" && !!tContract.endedAt);
+      check("end contract: ending an already-closed contract rejected",
+        !endContractInStore(tStore, tContract, tAlex).ok);
+    } else {
+      check("end contract: accept failed", false, tAccepted.error);
+    }
+  } else {
+    check("end contract: apply failed", false, tApplied.error);
+  }
+  // Refund path terminates an ACTIVE contract.
+  const rStore = phaseDStore();
+  const rJob = rStore.jobPosts.find((j) => j.id === "job-contract")!;
+  const rAlex = rStore.users.find((u) => u.id === "u-alex")!;
+  const rApplied = submitApplicationInStore(rStore, rJob, rAlex, { coverNote: "ok", proposedAmountCents: 750000 });
+  if (rApplied.ok) {
+    const rAccepted = acceptApplicationInStore(rStore, rJob, rApplied.application);
+    if (rAccepted.ok) {
+      const rContract = maybeCreateContract(rStore, rJob, rAccepted.bid)!;
+      const terminated = terminateContractForJob(rStore, rJob);
+      check("refund path: terminateContractForJob closes an ACTIVE contract",
+        terminated?.status === "TERMINATED" && terminated.id === rContract.id);
+    } else {
+      check("refund path: accept failed", false, rAccepted.error);
+    }
+  } else {
+    check("refund path: apply failed", false, rApplied.error);
+  }
 }
 
 void main();

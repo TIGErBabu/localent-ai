@@ -110,6 +110,24 @@ export default async function TalentProfilePage({
             </select>
           </div>
         </div>
+        <fieldset className="rounded-xl border border-slate-200 p-4">
+          <legend className="px-1 text-sm font-bold text-slate-700">Availability</legend>
+          <p className="mb-3 text-xs text-slate-500">Employer searches show Available talent by default. Set yourself Engaged while you&apos;re busy, or Not looking when you don&apos;t want work — you&apos;ll be hidden from default searches until you switch back.</p>
+          <div className="space-y-2 text-sm text-slate-700">
+            <label className="flex items-start gap-2">
+              <input type="radio" name="availability" value="AVAILABLE" defaultChecked={p.availability === "AVAILABLE"} className="mt-1" />
+              <span><strong className="text-slate-900">Available.</strong> Show up in employer searches.</span>
+            </label>
+            <label className="flex items-start gap-2">
+              <input type="radio" name="availability" value="ENGAGED" defaultChecked={p.availability === "ENGAGED"} className="mt-1" />
+              <span><strong className="text-slate-900">Engaged.</strong> Busy right now — hidden from default searches.</span>
+            </label>
+            <label className="flex items-start gap-2">
+              <input type="radio" name="availability" value="NOT_LOOKING" defaultChecked={p.availability === "NOT_LOOKING"} className="mt-1" />
+              <span><strong className="text-slate-900">Not looking.</strong> Not taking work — hidden from employer searches.</span>
+            </label>
+          </div>
+        </fieldset>
         <p className="text-xs text-slate-400">Location: {p.locationLabel} — set at sign-up; contact support to move it.</p>
         <button className="btn-action" type="submit">Save profile</button>
       </form>

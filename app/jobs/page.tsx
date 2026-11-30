@@ -6,6 +6,7 @@ import { matchesScope, normalizeSearchText, parseScope, scopeLabel, SEARCH_SCOPE
 import { money } from "@/lib/utils";
 import { Empty, JobTypeBadge, RiskBadge, StatusPill } from "@/components/ui";
 import { JOB_TYPES } from "@/lib/phase-b";
+import { groupCategorySlugs } from "@/lib/phase-d";
 import type { JobType } from "@/lib/types";
 
 export const metadata: Metadata = {
@@ -16,7 +17,7 @@ export const metadata: Metadata = {
 export default async function JobsBrowsePage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; type?: string; category?: string; scope?: string }>;
+  searchParams: Promise<{ q?: string; type?: string; category?: string; group?: string; scope?: string }>;
 }) {
   const sp = await searchParams;
   // Public page, no session — gate freshness like /talent (see that page).
@@ -24,6 +25,9 @@ export default async function JobsBrowsePage({
   const q = (sp.q ?? "").trim();
   const type = (JOB_TYPES as string[]).includes(sp.type ?? "") ? (sp.type as JobType) : "";
   const category = (sp.category ?? "").trim();
+  // Phase D: group view — "Software & tech" surfaces tech-category posts.
+  const group = (sp.group ?? "").trim();
+  const groupSlugs = group ? new Set(groupCategorySlugs(group)) : null;
   const scope = parseScope(sp.scope);
   const needle = normalizeSearchText(q);
 
@@ -31,6 +35,7 @@ export default async function JobsBrowsePage({
     if (j.status !== "OPEN") return false;
     if (type && j.type !== type) return false;
     if (category && j.category !== category) return false;
+    if (groupSlugs && !groupSlugs.has(j.category)) return false;
     if (!matchesScope(j.locationLat, j.locationLng, j.locationLabel, scope)) return false;
     if (!needle) return true;
     const haystack = normalizeSearchText(
@@ -51,7 +56,25 @@ export default async function JobsBrowsePage({
         </p>
       </section>
 
+      <nav className="flex gap-2 overflow-x-auto pb-1" aria-label="Browse by group">
+        {[
+          ["", "All posts"],
+          ["tech", "Software & tech"],
+          ["home", "Home services"],
+          ["general", "General work"],
+        ].map(([g, label]) => (
+          <Link
+            key={g || "all"}
+            href={g ? `/jobs?group=${g}` : "/jobs"}
+            className={`whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold ${group === g ? "bg-trust text-white" : "border border-slate-300 bg-white text-slate-600 hover:border-trust hover:text-trust"}`}
+          >
+            {label}
+          </Link>
+        ))}
+      </nav>
+
       <form method="GET" action="/jobs" className="card flex flex-col gap-3 p-4 lg:flex-row lg:items-end">
+        {group && <input type="hidden" name="group" value={group} />}
         <div className="flex-1">
           <label className="label" htmlFor="jobs-q">Search</label>
           <input
@@ -90,13 +113,14 @@ export default async function JobsBrowsePage({
           </select>
         </div>
         <button type="submit" className="btn-action">Search</button>
-        {(q || type || category || scope !== "gainesville") && (
+        {(q || type || category || group || scope !== "gainesville") && (
           <Link href="/jobs" className="btn-ghost">Clear</Link>
         )}
       </form>
 
       <p className="text-sm text-slate-500" aria-live="polite">
         {sorted.length} open post{sorted.length === 1 ? "" : "s"}
+        {group === "tech" ? " in Software & tech" : ""}
         {type ? ` · ${type === "GIG" ? "Gig" : type === "CONTRACT" ? "Contract" : "Job"}` : ""}
         {category ? ` in ${categoryLabel(category)}` : ""}
         {q ? ` matching “${q}”` : ""} · {scopeLabel(scope)}
@@ -120,6 +144,7 @@ export default async function JobsBrowsePage({
                 {categoryLabel(j.category)} · {j.locationLabel}
                 <br />Budget {money(j.budgetMinCents)}{j.budgetMinCents !== j.budgetMaxCents ? `–${money(j.budgetMaxCents)}` : ""}
                 {j.type === "JOB" && " · Talent applies with resume"}
+                {j.type === "CONTRACT" && " · Pros bid, talent applies — contract on acceptance"}
                 {j.type === "GIG" && j.riskLevel === "SIMPLE" && " · Open to anyone — take it in one click"}
                 {j.type === "GIG" && j.riskLevel === "LICENSED" && " · Verified pros bid"}
               </p>

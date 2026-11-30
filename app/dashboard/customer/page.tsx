@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { requireRole } from "@/lib/session";
-import { db, bidsForJob, milestonesForJob, escrowHeldCents, applicationsForJob } from "@/lib/store";
+import { db, bidsForJob, milestonesForJob, escrowHeldCents, applicationsForJob, contractsForUser, findJob, findUser } from "@/lib/store";
 import { money } from "@/lib/utils";
-import { StatusPill, Empty, JobTypeBadge } from "@/components/ui";
+import { StatusPill, Empty, JobTypeBadge, ContractBox } from "@/components/ui";
 import { CustomerNav } from "@/components/DashNav";
 
 export default async function CustomerOverview() {
@@ -12,6 +12,8 @@ export default async function CustomerOverview() {
   const awaitingApps = jobs.reduce((n, j) => n + applicationsForJob(j.id).filter((a) => a.status === "PENDING").length, 0);
   const held = jobs.reduce((s, j) => s + escrowHeldCents(j.id), 0);
   const notes = db().notifications.filter((x) => x.userId === user.id).slice(-5).reverse();
+  // Phase D: contracts where I'm the employer.
+  const myContracts = contractsForUser(user.id).filter((c) => c.employerId === user.id);
   return (
     <div>
       <CustomerNav active="overview" />
@@ -51,6 +53,23 @@ export default async function CustomerOverview() {
           );
         })}
       </div>
+      {myContracts.length > 0 && (
+        <>
+          <h2 className="mt-8 text-lg font-bold text-slate-900">My contracts ({myContracts.length})</h2>
+          <div className="mt-3 space-y-4">
+            {myContracts.map((c) => {
+              const job = findJob(c.jobId);
+              const worker = findUser(c.workerId);
+              return (
+                <div key={c.id}>
+                  {job && <Link href={`/dashboard/customer/jobs/${job.id}`} className="mb-2 inline-block text-sm font-semibold text-trust hover:underline">{job.title}{worker ? ` — ${worker.name}` : ""} →</Link>}
+                  <ContractBox contract={c} showEnd={c.status === "ACTIVE"} />
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
       {notes.length > 0 && (
         <>
           <h2 className="mt-8 text-lg font-bold text-slate-900">Recent updates</h2>

@@ -63,6 +63,15 @@ export default async function AdminOverviewPage() {
         { label: "Claims pending review", count: data.directoryClaims.filter((c) => c.status === "PENDING").length },
       ],
     },
+    {
+      title: "Contracts & invites (Phase D)",
+      rows: [
+        { label: "Contracts active", count: data.contracts.filter((c) => c.status === "ACTIVE").length },
+        { label: "Contracts completed", count: data.contracts.filter((c) => c.status === "COMPLETED").length },
+        { label: "Contracts terminated", count: data.contracts.filter((c) => c.status === "TERMINATED").length },
+        { label: "Invites pending", count: data.talentInvitations.filter((i) => i.status === "PENDING").length },
+      ],
+    },
   ];
 
   return (

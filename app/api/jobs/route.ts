@@ -3,6 +3,7 @@ import { getSessionUser } from "@/lib/session";
 import { adapter, db, matchProsForJob, matchTalentForJob, notify } from "@/lib/store";
 import { canViewJob } from "@/lib/policy";
 import { parseJobType } from "@/lib/phase-b";
+import { parseContractTerms } from "@/lib/phase-d";
 import { nowIso, roundCoord, uid } from "@/lib/utils";
 import { config, resolveRiskLevelForPost } from "@/lib/config";
 
@@ -30,11 +31,19 @@ export async function POST(req: NextRequest) {
   const jobId = uid("job");
   const type = parseJobType(body?.type);
   const riskLevel = resolveRiskLevelForPost(String(body.category), body?.riskLevel);
+  // Phase D: CONTRACT posts may carry contract terms (body.contractTerms
+  // object — durationWeeks, rateType, rateAmountCents, startDate, renewal).
+  let contractTerms = null;
+  if (type === "CONTRACT") {
+    const parsed = parseContractTerms((body?.contractTerms ?? null) as Record<string, unknown> | null);
+    if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+    contractTerms = parsed.terms;
+  }
   const job = {
     id: jobId, customerId: user.id, title: String(body.title), category: String(body.category),
     description: String(body.description ?? ""), budgetMinCents: Number(body.budgetMinCents ?? 0), budgetMaxCents: Number(body.budgetMaxCents ?? 0),
     locationLat: roundCoord(29.6516), locationLng: roundCoord(-82.3248), locationLabel: `${config.metro} (approx.)`,
-    status: "OPEN" as const, type, riskLevel, preferredDate: body.preferredDate ?? null, matchedProLimit: config.matchedProLimit,
+    status: "OPEN" as const, type, riskLevel, contractTerms, preferredDate: body.preferredDate ?? null, matchedProLimit: config.matchedProLimit,
     completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: nowIso(),
   };
   db().jobPosts.push(job);
