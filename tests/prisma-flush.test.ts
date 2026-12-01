@@ -101,12 +101,13 @@ import {
   isLiveCategory,
   liveCategoriesForVertical,
   resolveRiskLevelForPost,
+  roleTypeaheadOptions,
   talentCategoryOptions,
   TEST_ACCOUNT_EMAILS,
   TEST_ACCOUNT_IDS,
   verticalForCategory,
 } from "../lib/config";
-import { computeSplit, milestoneShare, normalizeSearchText, splitAcrossMilestones } from "../lib/utils";
+import { computeSplit, milestoneShare, normalizeSearchText, normalizeWebsite, splitAcrossMilestones } from "../lib/utils";
 import { buildSeed } from "../lib/seed";
 import {
   acceptApplicationInStore,
@@ -151,7 +152,9 @@ import {
   roleSuggestions,
 } from "../lib/phase-f";
 import {
+  companyProfileToPrisma,
   jobPostToPrisma,
+  rowToCompanyProfile,
   rowToJobPost,
 } from "../lib/prisma-mapping";
 import {
@@ -1179,6 +1182,8 @@ async function main() {
   switcherSourceTests();
   phaseFTests();
   phaseFFixTests();
+  gatewayLeakTests();
+  fixesRoundTests();
   if (failures > 0) {
     console.error(`\n${failures} check(s) FAILED`);
     process.exit(1);
@@ -1717,7 +1722,7 @@ function phaseDStore(): StoreData {
   );
   store.companyProfiles.push({
     id: "cp-pro", userId: "u-pro", businessName: "FlowRight Plumbing LLC", slug: "flowright",
-    skillsArray: ["plumbing"], bio: null, portfolioUrls: [], isVerified: true,
+    website: null, skillsArray: ["plumbing"], bio: null, portfolioUrls: [], isVerified: true,
     verificationTier: "VERIFIED_PRO", backgroundCheckStatus: "PASSED",
     licenceNumber: "TEST-LIC-2026", licenceTrade: "Plumbing", licenceState: "FL",
     serviceRadiusMiles: 25, locationLat: 29.65, locationLng: -82.32,
@@ -2750,12 +2755,15 @@ function phaseFTests() {
     postFormRouteForType("GIG") === "/dashboard/customer/jobs/new" &&
       postFormRouteForType("CONTRACT") === "/dashboard/customer/jobs/new/freelance" &&
       postFormRouteForType("JOB") === "/dashboard/customer/jobs/new/tech");
-  check("forms: role typeahead resolves a label to its tech slug, rejects other verticals + nonsense",
+  // Fixes round: "No Such Role" is no longer nonsense — employers may now
+  // post a custom role (mirroring talent intake), so it resolves to its
+  // slug. What stays rejected is another vertical's built-in (Plumbing).
+  check("forms: role typeahead resolves a label to its tech slug, rejects other verticals (custom roles accepted)",
     resolveRoleCategory("Software Developer", "tech") === "software-developer" &&
       resolveRoleCategory("software-developer", "tech") === "software-developer" &&
       resolveRoleCategory("AI Engineer", "tech") === "ai-engineer" &&
       resolveRoleCategory("Plumbing", "tech") === null &&
-      resolveRoleCategory("No Such Role", "tech") === null);
+      resolveRoleCategory("No Such Role", "tech") === "no-such-role");
   // Server enforcement (hand-built posts cannot cross the lines).
   const fStore = emptyStoreData();
   fStore.users.push(hCust);
@@ -3130,6 +3138,214 @@ function phaseFFixTests() {
       // the exact predicates the pages use — all false for a JOB post
       !(legacy.type !== "JOB") &&
       seed.jobPrivateDetails.some((p) => p.jobId === "job-legacy-hire"));
+}
+
+// ─── Part 18: gateway Featured-pros leak — sparktest by email only ────────
+// Live phone check 2026-12-01: the gateway showed "Spark Test Electrical
+// LLC" (sparktest@localent.dev, Phase C test account) to signed-out
+// visitors, while /local correctly showed nothing. Root cause: the gateway
+// filtered company profiles with the raw TEST_ACCOUNT_IDS set, which never
+// recorded sparktest's id (config admits it — "id not recorded; the email
+// set covers it wherever the user row is loaded"). Every other public
+// surface uses visibleCompanyProfiles → testUserIds, which resolves test
+// accounts by email too. The fix points the gateway at the same gate, and
+// both pages hide the Featured section entirely when nothing is visible
+// (an empty heading over an empty grid is the only thing a visitor should
+// never see — until the first real pro signs up, the section is absent).
+function gatewayLeakTests() {
+  console.log("Part 18: gateway Featured-pros leak — email-only test account hidden, empty section hidden:");
+  const src = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+
+  // ── (a) Gateway uses the email-aware gate, never the raw ID set ─────────
+  const gatewaySrc = src("../app/page.tsx");
+  check("gateway: Featured pros come from visibleCompanyProfiles(store, null)",
+    gatewaySrc.includes("visibleCompanyProfiles(store, null)"));
+  check("gateway: no raw TEST_ACCOUNT_IDS filter on company profiles anymore",
+    !gatewaySrc.includes("TEST_ACCOUNT_IDS.has(p.userId)"));
+  check("gateway: Featured section renders only when something is visible",
+    gatewaySrc.includes("featured.length > 0 && ("));
+
+  // ── (b) /local hides its Featured section the same way ──────────────────
+  const localSrc = src("../app/local/page.tsx");
+  check("local: Featured section renders only when something is visible",
+    localSrc.includes("featured.length > 0 && ("));
+
+  // ── (c) Seed mirror of the production leak ──────────────────────────────
+  const seed = buildSeed();
+  const spark = seed.users.find((u) => u.email === "sparktest@localent.dev")!;
+  check("seed: sparktest mirror user exists, test email, id NOT in TEST_ACCOUNT_IDS",
+    spark.id === "u-pro-sparktest" && !TEST_ACCOUNT_IDS.has(spark.id));
+  check("seed: testUserIds resolves sparktest by email (the coverage the gateway lacked)",
+    testUserIds(seed).has(spark.id));
+  const sparkProfile = seed.companyProfiles.find((p) => p.userId === spark.id)!;
+  check("seed: sparktest profile is 'Spark Test Electrical LLC'",
+    sparkProfile.businessName === "Spark Test Electrical LLC");
+  check("gate: signed-out Featured list excludes sparktest but keeps a real demo pro",
+    !visibleCompanyProfiles(seed, null).some((p) => p.id === sparkProfile.id) &&
+      visibleCompanyProfiles(seed, null).some((p) => p.businessName === "SparkSafe Electrical"));
+  check("gate: the owner still sees their own test profile; admin sees everything",
+    visibleCompanyProfiles(seed, spark).some((p) => p.id === sparkProfile.id) &&
+      visibleCompanyProfiles(seed, seed.users.find((u) => u.id === "u-admin")!).some((p) => p.id === sparkProfile.id));
+}
+
+// ─── Part 19: fixes round — role typeahead, employer custom roles, pro website, Freelance resume ────────
+function fixesRoundTests() {
+  console.log("Part 19: fixes round — typeahead ordering, custom-role posts, pro website, Freelance resume:");
+  const src = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+
+  // ── (a) roleTypeaheadOptions: open-job roles first with counts, then talent roles, zero-count absent ──
+  const seed = buildSeed();
+  const techOpts = roleTypeaheadOptions(
+    searchJobsInVertical(seed, "tech", { scope: "usa" }),
+    visibleTalentProfiles(seed, null),
+    "tech",
+  );
+  check("typeahead (tech): open-job role first with its count — software-developer, 1 open, source jobs",
+    techOpts[0]?.slug === "software-developer" && techOpts[0]?.openJobs === 1 && techOpts[0]?.source === "jobs");
+  check("typeahead (tech): talent roles follow — data-analyst + prompt-engineer (custom), source talent",
+    techOpts.some((o) => o.slug === "data-analyst" && o.source === "talent") &&
+      techOpts.some((o) => o.slug === "prompt-engineer" && o.source === "talent"));
+  check("typeahead (tech): zero-count built-in never suggested — ai-engineer absent",
+    !techOpts.some((o) => o.slug === "ai-engineer"));
+  const localOpts = roleTypeaheadOptions(
+    searchJobsInVertical(seed, "local", { scope: "usa" }),
+    visibleTalentProfiles(seed, null),
+    "local",
+  );
+  check("typeahead (local): open gig categories suggested with counts (plumbing 1 open)",
+    localOpts.some((o) => o.slug === "plumbing" && o.openJobs === 1 && o.source === "jobs"));
+  check("typeahead (local): another vertical's built-in never leaks — software-developer absent",
+    !localOpts.some((o) => o.slug === "software-developer"));
+  check("typeahead (local): a truly custom role is not vertical-bound — prompt-engineer present",
+    localOpts.some((o) => o.slug === "prompt-engineer" && o.source === "talent"));
+  check("typeahead: most-open role sorts first",
+    (() => {
+      const opts = roleTypeaheadOptions(
+        [{ category: "electrical" }, { category: "plumbing" }, { category: "plumbing" }],
+        [],
+        "local",
+      );
+      return opts[0]?.slug === "plumbing" && opts[0]?.openJobs === 2 && opts[1]?.slug === "electrical";
+    })());
+  check("typeahead (source): /jobs filter renders RoleTypeahead, no category <select> left",
+    src("../app/jobs/page.tsx").includes("RoleTypeahead") &&
+      src("../app/jobs/page.tsx").includes("roleTypeaheadOptions") &&
+      !src("../app/jobs/page.tsx").includes("talentCategoryOptions("));
+  check("typeahead (source): PillSearch renders RoleTypeahead, no category <select> left (one <select> remains: Where)",
+    src("../components/PillSearch.tsx").includes("RoleTypeahead") &&
+      (src("../components/PillSearch.tsx").match(/<select\s/g) ?? []).length === 1);
+  check("typeahead (source): shared component is a datalist typeahead with a hidden category input",
+    src("../components/RoleTypeahead.tsx").includes("datalist") &&
+      src("../components/RoleTypeahead.tsx").includes('type="hidden"') &&
+      src("../components/RoleTypeahead.tsx").includes('"use client"'));
+
+  // ── (b) Custom roles for employers — resolver + store validation ────────
+  check("custom role: resolveRoleCategory accepts a typed custom role (label or slug)",
+    resolveRoleCategory("Drone Engineer", "tech") === "drone-engineer" &&
+      resolveRoleCategory("drone-engineer", "tech") === "drone-engineer");
+  check("custom role: built-ins still resolve by label",
+    resolveRoleCategory("Software Developer", "tech") === "software-developer");
+  check("custom role: another vertical's built-in is still rejected (anti-smuggling)",
+    resolveRoleCategory("plumbing", "tech") === null && resolveRoleCategory("Plumbing", "tech") === null);
+  check("custom role: too short / too long slugs rejected",
+    resolveRoleCategory("x", "tech") === null && resolveRoleCategory("a".repeat(41), "tech") === null);
+  const ISO_R = "2026-12-01T10:00:00.000Z";
+  const mkCust = {
+    id: "u-cust", email: "u-cust@test.dev", passwordHash: "h", role: "CUSTOMER" as const,
+    name: "Maya", phoneNumber: null, phoneVerified: false, createdAt: ISO_R,
+  };
+  const jobInput = (over: Partial<Parameters<typeof createJobPostInStore>[2]> = {}) => ({
+    type: "JOB" as const,
+    title: "Drone Engineer",
+    category: "drone-engineer",
+    description: "Fly drones.",
+    budgetMinDollars: null,
+    budgetMaxDollars: null,
+    salaryMinDollars: 70000,
+    salaryMaxDollars: 95000,
+    riskLevelChoice: null,
+    locationLabel: "Remote",
+    preferredDate: null,
+    streetAddress: "",
+    unit: null,
+    zip: "",
+    accessNotes: null,
+    contractTermsRaw: null,
+    employmentType: "FULL_TIME",
+    workMode: "REMOTE",
+    minExperienceYears: 2,
+    skills: "Drones",
+    ...over,
+  });
+  const rStore = emptyStoreData();
+  rStore.users.push(mkCust);
+  const created = createJobPostInStore(rStore, mkCust, jobInput());
+  check("custom role: a JOB post with a custom category is created (employer/talent asymmetry fixed)",
+    created.ok && created.job.category === "drone-engineer", created.ok ? "" : created.error);
+  check("custom role: a JOB post with another vertical's category is still rejected",
+    !createJobPostInStore(rStore, mkCust, jobInput({ category: "plumbing" })).ok);
+  const gStore = emptyStoreData();
+  gStore.users.push(mkCust);
+  check("custom role: a GIG post with a custom category is still rejected (strict built-in check kept)",
+    !createJobPostInStore(gStore, mkCust, {
+      ...jobInput({ category: "drone-engineer" }),
+      type: "GIG", budgetMinDollars: 100, budgetMaxDollars: 200,
+      salaryMinDollars: null, salaryMaxDollars: null,
+    }).ok);
+  check("custom role (source): Tech post form datalist includes custom roles real talent has",
+    src("../app/dashboard/customer/jobs/new/tech/page.tsx").includes("customRoleOptions") &&
+      src("../app/dashboard/customer/jobs/new/tech/page.tsx").includes("roleTypeaheadOptions"));
+
+  // ── (c) Pro website — normalize, seed, prisma round-trip, render ────────
+  check("website: normalizeWebsite prepends https:// to a bare domain, keeps a scheme, blank → null",
+    normalizeWebsite("acmeplumbing.com") === "https://acmeplumbing.com" &&
+      normalizeWebsite("https://acme.com") === "https://acme.com" &&
+      normalizeWebsite("http://acme.com") === "http://acme.com" &&
+      normalizeWebsite("") === null && normalizeWebsite("   ") === null &&
+      normalizeWebsite("  acme.com  ") === "https://acme.com");
+  const flow = seed.companyProfiles.find((p) => p.id === "cp-flowright")!;
+  check("website: demo seed gives FlowRight a website, other demo pros have none",
+    flow.website === "https://example.com/plumbing-co" &&
+      seed.companyProfiles.find((p) => p.id === "cp-sparksafe")!.website === null);
+  const demoListing = seed.directoryListings.find((l) => l.id === "dl-demo-plumbing")!;
+  check("website: demo directory listing carries a website for the services-page check",
+    demoListing.website === "https://example.com/demo-plumbing");
+  const payload = companyProfileToPrisma(flow, (x) => x);
+  const back = rowToCompanyProfile(payload);
+  check("website: prisma mapping round-trips the field (profile → prisma → row)",
+    payload.website === "https://example.com/plumbing-co" && back.website === "https://example.com/plumbing-co");
+  check("website (source): services directory cards render a Website link when present",
+    src("../app/services/[category]/page.tsx").includes("listing.website") &&
+      src("../app/services/[category]/page.tsx").includes("Website ↗"));
+  check("website (source): services pro cards render the pro website link when present",
+    src("../app/services/[category]/page.tsx").includes("profile.website"));
+  check("website (source): storefront shows a Website link in the header when present",
+    src("../app/pros/[slug]/page.tsx").includes("profile.website"));
+  check("website (source): gateway + /local Featured cards show the Website link when present",
+    src("../app/page.tsx").includes("profile.website") && src("../app/local/page.tsx").includes("profile.website"));
+  check("website (gate): Featured cards still come from the email-aware gate (scrub intact)",
+    src("../app/page.tsx").includes("visibleCompanyProfiles(store, null)") &&
+      src("../app/local/page.tsx").includes("visibleCompanyProfiles(store, null)"));
+  check("website (source): pro registration + profile editor both have a Website field",
+    src("../app/register/pro/page.tsx").includes('name="website"') &&
+      src("../app/dashboard/pro/profile/page.tsx").includes('name="website"'));
+  check("website (source): actions normalize + store the website on register and edit",
+    src("../app/actions.ts").includes('normalizeWebsite(s(fd, "website"))'));
+  check("website (source): Prisma schema + migration add the column",
+    /website\s+String\?/.test(src("../prisma/schema.prisma")) &&
+      src("../docs/ADD_COMPANY_WEBSITE.sql").includes("ALTER TABLE company_profiles ADD COLUMN website text;"));
+
+  // ── (d) Freelance resume section — parity with Tech ──────────────────────
+  const freelanceSrc = src("../app/freelance/page.tsx");
+  check("freelance resume (source): hero CTA links to talent registration with source=freelance-priority",
+    freelanceSrc.includes("Upload Resume for Priority Matching") &&
+      freelanceSrc.includes("/register/talent?source=freelance-priority"));
+  check("freelance resume (source): 3-step priority-matching section, escrow truth in step 3",
+    freelanceSrc.includes("How priority matching works") &&
+      freelanceSrc.includes("paid through milestone escrow") &&
+      freelanceSrc.includes("not off-platform like a Tech hire"));
+  check("freelance resume (source): existing CTAs untouched",
+    freelanceSrc.includes("Join as a Founding Freelancer") && freelanceSrc.includes("Post a Project Brief"));
 }
 
 void main();

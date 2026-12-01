@@ -1,18 +1,20 @@
 import Link from "next/link";
 import { adapter, db } from "@/lib/store";
-import { config, TEST_ACCOUNT_IDS } from "@/lib/config";
-import { VERTICALS, publicProRating, verticalCounts } from "@/lib/verticals";
+import { config } from "@/lib/config";
+import { VERTICALS, publicProRating, verticalCounts, visibleCompanyProfiles } from "@/lib/verticals";
 import { CategoryIcon, Icon, Stars, TierBadge } from "@/components/ui";
 
 // Phase E gateway: three vertical cards + the persistent switcher (in the
 // header). No category dump, no coming-soon cards anywhere. Featured pros are
-// gated — test-account content never appears on a public surface.
+// gated — test-account content never appears on a public surface. The gate
+// is visibleCompanyProfiles (email-aware: TEST_ACCOUNT_EMAILS covers test
+// accounts whose id was never recorded, e.g. sparktest) — never the raw
+// TEST_ACCOUNT_IDS set, which leaked sparktest until this fix.
 export default async function HomePage() {
   await adapter.ensureReady();
   const store = db();
   const counts = verticalCounts(store, null);
-  const featured = [...store.companyProfiles]
-    .filter((p) => !TEST_ACCOUNT_IDS.has(p.userId))
+  const featured = visibleCompanyProfiles(store, null)
     .map((profile) => ({ profile, rating: publicProRating(store, profile.userId) }))
     .sort((a, b) => b.rating.avg - a.rating.avg || b.rating.count - a.rating.count)
     .slice(0, 3);
@@ -113,13 +115,15 @@ export default async function HomePage() {
         </ol>
       </section>
 
-      {/* Featured pros */}
+      {/* Featured pros — hidden entirely when nothing is visible (no real
+          pros yet), so the page never shows a heading over an empty gap. */}
+      {featured.length > 0 && (
       <section>
         <h2 className="text-2xl font-extrabold tracking-tight text-slate-900">Featured pros in {config.metro}</h2>
         <p className="mt-1 text-slate-500">Top-rated local businesses on Localent right now.</p>
         <div className="mt-6 grid gap-4 md:grid-cols-3">
           {featured.map(({ profile, rating }) => (
-            <Link key={profile.id} href={`/pros/${profile.slug}`} className="card group p-5 transition hover:border-trust">
+            <div key={profile.id} className="card group p-5 transition hover:border-trust">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="font-bold text-slate-900">{profile.businessName}</h3>
                 <TierBadge tier={profile.verificationTier} />
@@ -131,13 +135,21 @@ export default async function HomePage() {
               <p className="mt-3 text-sm text-slate-500">
                 {profile.locationLabel} · Responds in ~{profile.responseTimeHours}h · {profile.yearsInBusiness} yrs in business
               </p>
-              <span className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-trust group-hover:underline">
-                View storefront <Icon name="arrow" className="h-4 w-4" />
-              </span>
-            </Link>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <Link href={`/pros/${profile.slug}`} className="inline-flex items-center gap-1 text-sm font-semibold text-trust group-hover:underline">
+                  View storefront <Icon name="arrow" className="h-4 w-4" />
+                </Link>
+                {profile.website && (
+                  <a href={profile.website} target="_blank" rel="noreferrer" className="text-sm font-semibold text-trust hover:underline">
+                    Website ↗
+                  </a>
+                )}
+              </div>
+            </div>
           ))}
         </div>
       </section>
+      )}
 
       {/* Trust */}
       <section className="grid gap-4 md:grid-cols-3">

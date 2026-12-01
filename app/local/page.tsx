@@ -1,8 +1,8 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { adapter, db } from "@/lib/store";
-import { config, categoryLabel } from "@/lib/config";
-import { VERTICAL_META, liveCategories, publicProRating, searchJobsInVertical, verticalCounts, visibleCompanyProfiles, visiblePackages } from "@/lib/verticals";
+import { config, categoryLabel, roleTypeaheadOptions } from "@/lib/config";
+import { VERTICAL_META, liveCategories, publicProRating, searchJobsInVertical, verticalCounts, visibleCompanyProfiles, visiblePackages, visibleTalentProfiles } from "@/lib/verticals";
 import { money } from "@/lib/utils";
 import PillSearch from "@/components/PillSearch";
 import { CategoryIcon, Empty, Icon, JobTypeBadge, RiskBadge, Stars, TierBadge } from "@/components/ui";
@@ -18,6 +18,13 @@ export default async function LocalLandingPage() {
   const counts = verticalCounts(store, null);
   const cats = liveCategories("local");
   const gigs = searchJobsInVertical(store, "local", {}).slice(0, 4);
+  // Fixes round: PillSearch typeahead suggestions — open gigs first
+  // (with counts), then roles real visible talent has.
+  const roleOptions = roleTypeaheadOptions(
+    searchJobsInVertical(store, "local", { scope: "usa" }),
+    visibleTalentProfiles(store, null),
+    "local",
+  );
   const featured = visibleCompanyProfiles(store, null)
     .map((profile) => ({ profile, rating: publicProRating(store, profile.userId) }))
     .sort((a, b) => b.rating.avg - a.rating.avg || b.rating.count - a.rating.count)
@@ -38,7 +45,7 @@ export default async function LocalLandingPage() {
             escrow. Your money is only released when you confirm the work is done.
           </p>
           <div className="mt-8">
-            <PillSearch vertical="local" />
+            <PillSearch vertical="local" roleOptions={roleOptions} />
           </div>
           <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2 text-sm text-white/80">
             <span className="inline-flex items-center gap-1.5"><Icon name="shield" className="h-4 w-4" /> Escrow held until you confirm</span>
@@ -116,13 +123,16 @@ export default async function LocalLandingPage() {
         )}
       </section>
 
-      {/* Featured pros + packages */}
+      {/* Featured pros + packages — the Featured block hides entirely when
+          nothing is visible (no real pros yet), so the page never shows a
+          heading over an empty gap. */}
+      {featured.length > 0 && (
       <section>
         <h2 className="text-2xl font-extrabold tracking-tight text-slate-900">Featured pros in {config.metro}</h2>
         <p className="mt-1 text-slate-500">Top-rated local businesses on Localent right now.</p>
         <div className="mt-6 grid gap-4 md:grid-cols-3">
           {featured.map(({ profile, rating }) => (
-            <Link key={profile.id} href={`/pros/${profile.slug}`} className="card group p-5 transition hover:border-trust">
+            <div key={profile.id} className="card group p-5 transition hover:border-trust">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="font-bold text-slate-900">{profile.businessName}</h3>
                 <TierBadge tier={profile.verificationTier} />
@@ -132,13 +142,21 @@ export default async function LocalLandingPage() {
               <p className="mt-3 text-sm text-slate-500">
                 {profile.locationLabel} · Responds in ~{profile.responseTimeHours}h · {profile.yearsInBusiness} yrs in business
               </p>
-              <span className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-trust group-hover:underline">
-                View storefront <Icon name="arrow" className="h-4 w-4" />
-              </span>
-            </Link>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <Link href={`/pros/${profile.slug}`} className="inline-flex items-center gap-1 text-sm font-semibold text-trust group-hover:underline">
+                  View storefront <Icon name="arrow" className="h-4 w-4" />
+                </Link>
+                {profile.website && (
+                  <a href={profile.website} target="_blank" rel="noreferrer" className="text-sm font-semibold text-trust hover:underline">
+                    Website ↗
+                  </a>
+                )}
+              </div>
+            </div>
           ))}
         </div>
       </section>
+      )}
 
       {pkgs.length > 0 && (
         <section>
