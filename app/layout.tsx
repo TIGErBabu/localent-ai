@@ -23,7 +23,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <div className="mx-auto grid max-w-6xl gap-6 px-4 py-10 text-sm text-slate-500 md:grid-cols-4">
             <div>
               <p className="font-extrabold text-trust">Localent<span className="text-action-dark">.ai</span></p>
-              <p className="mt-2">Local pros, protected payments. Your money is held in milestone escrow and only released when the work is confirmed done.</p>
+              <p className="mt-2">Local pros, protected payments. On local gigs and freelance contracts, your money is held in milestone escrow and only released when the work is confirmed done. Tech jobs are direct hires — no escrow on a salary.</p>
             </div>
             <div>
               <p className="font-semibold text-slate-700">Marketplace</p>

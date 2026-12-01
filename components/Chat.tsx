@@ -5,10 +5,14 @@ import type { JobPost } from "@/lib/types";
 
 export default function Chat({ job, viewerId, funded, back }: { job: JobPost; viewerId: string; funded: boolean; back: string }) {
   const messages = db().chatMessages.filter((m) => m.jobId === job.id).sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+  // Phase F fix: a JOB post is a hire, not escrowed work — there is no
+  // deposit that will ever fund, so the deposit warning must never render
+  // on a hire. GIG/CONTRACT jobs keep it until milestone 1 is funded.
+  const hasEscrow = job.type !== "JOB";
   return (
     <section className="card p-5" aria-label="Job messages">
       <h3 className="font-bold text-slate-900">Messages</h3>
-      {!funded && (
+      {hasEscrow && !funded && (
         <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
           🔒 Contact details stay hidden until the deposit is funded — phone numbers and emails typed here are masked automatically. This protects both sides from off-platform scams.
         </p>

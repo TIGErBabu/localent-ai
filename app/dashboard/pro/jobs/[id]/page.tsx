@@ -56,7 +56,10 @@ export default async function ProJobPage({ params, searchParams }: { params: Pro
       {sp.done === "requested" && <p className="mt-3 rounded-xl bg-trust-soft px-4 py-3 text-sm font-semibold text-trust">Completion requested — the customer has been asked to confirm. The balance auto-releases after the review window if they don&apos;t respond or dispute.</p>}
       <p className="card mt-4 p-5 text-slate-700">{job.description}</p>
 
-      {job.status === "OPEN" && !myBid && (
+      {/* Phase F fix: a JOB post is a hire, not a bid — pros never bid on
+          it, so the bid form (and its Budget label) must not render here
+          even if a pro opens the URL directly. */}
+      {job.type !== "JOB" && job.status === "OPEN" && !myBid && (
         <section className="card mt-4 p-5">
           <h3 className="font-bold text-slate-900">Bid on this job</h3>
           <p className="text-sm text-slate-500">Budget {money(job.budgetMinCents)}–{money(job.budgetMaxCents)}. Your price is all-in; the split is calculated by Localent and shown on your bids.</p>

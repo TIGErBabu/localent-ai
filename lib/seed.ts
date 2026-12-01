@@ -49,6 +49,12 @@ export function buildSeed(): StoreData {
     // fixed-price package. Demo-mode only — never seeded to production.
     applications: [
       { id: "app-demo-dev", jobId: "job-dev-hire", talentId: "u-talent-dev", coverNote: "Five years shipping React + Node apps for local businesses — happy to start with a two-week trial sprint and show you the code as I go.", proposedAmountCents: 500000, status: "PENDING", createdAt: "2026-11-29T10:00:00.000Z" },
+      // Phase F fix: a LEGACY job — accepted before Phase F turned JOB
+      // accepts into hires, so it still carries the old escrow shape (an
+      // ACCEPTED bid + HELD/UNFUNDED milestones in the DB). The pages must
+      // stop presenting that escrow UI on a JOB post; the rows stay as the
+      // audit trail. Demo-mode only — never seeded to production.
+      { id: "app-legacy-dev", jobId: "job-legacy-hire", talentId: "u-talent-dev", coverNote: "Four years building Node + Postgres services for local shops — happy to own the API layer end to end.", proposedAmountCents: 500000, status: "ACCEPTED", createdAt: "2026-11-29T09:10:00.000Z" },
     ],
     servicePackages: [
       { id: "pkg-drain-99", ownerId: "u-pro-flowright", category: "plumbing", title: "Drain cleaning — fixed price", description: "One slow or clogged household drain cleared with a professional auger, trap cleaned and tested, work area left tidy. Excludes main sewer lines and broken pipes.", fixedPriceCents: 9900, active: true, createdAt: "2026-11-29T09:00:00.000Z" },
@@ -69,6 +75,11 @@ export function buildSeed(): StoreData {
       { id: "job-deck", customerId: "u-cust-priya", title: "Replace six rotten deck boards", category: "handyman", description: "Six pressure-treated deck boards are soft and need replacing, plus a loose railing section tightened. Deck is ground-level, easy access from the yard.", budgetMinCents: 30000, budgetMaxCents: 55000, locationLat: 29.67, locationLng: -82.31, locationLabel: "East Gainesville (approx.)", status: "OPEN", type: "GIG", riskLevel: "LICENSED", hiredTalentId: null, hiredAt: null, isExternal: false, externalApplyUrl: null, externalCompany: null, externalSource: null, employmentType: null, workMode: null, minExperienceYears: null, skillsArray: [], contractTerms: null, preferredDate: "2026-11-16", matchedProLimit: 5, completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: "2026-11-10T09:45:00.000Z" },
       { id: "job-tv", customerId: "u-cust-maya", title: "Mount 65-inch TV and hide the cables", category: "handyman", description: "Mount a 65-inch TV on a living-room stud wall, fit a tilt bracket (provided) and run cables in-wall so nothing dangles.", budgetMinCents: 12000, budgetMaxCents: 22000, locationLat: 29.65, locationLng: -82.33, locationLabel: "Downtown Gainesville (approx.)", status: "SCHEDULED", type: "GIG", riskLevel: "LICENSED", hiredTalentId: null, hiredAt: null, isExternal: false, externalApplyUrl: null, externalCompany: null, externalSource: null, employmentType: null, workMode: null, minExperienceYears: null, skillsArray: [], contractTerms: null, preferredDate: "2026-11-14", matchedProLimit: 5, completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: "2026-11-08T13:05:00.000Z" },
       { id: "job-dev-hire", customerId: "u-cust-jordan", title: "Frontend developer — part-time, 3 months", category: "software-developer", description: "Local shop needs a frontend developer to rebuild our booking flow in React + TypeScript. Part-time (20h/week), remote-friendly with a weekly on-site in Gainesville. 3-month contract, extension likely. Show us one shipped app in your application.", budgetMinCents: 7200000, budgetMaxCents: 9600000, locationLat: 29.64, locationLng: -82.32, locationLabel: "Midtown Gainesville (approx.)", status: "OPEN", type: "JOB", riskLevel: "LICENSED", hiredTalentId: null, hiredAt: null, isExternal: false, externalApplyUrl: null, externalCompany: null, externalSource: null, employmentType: "PART_TIME", workMode: "HYBRID", minExperienceYears: 3, skillsArray: ["React", "TypeScript"], contractTerms: null, preferredDate: "2026-12-07", matchedProLimit: 5, completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: "2026-11-29T09:30:00.000Z" },
+      // Phase F fix: LEGACY job — accepted pre-Phase-F via a bid + 30/70
+      // milestones (M1 $1,500 HELD / M2 $3,500 UNFUNDED, mirroring the
+      // production Phase B JOB). No hire record: the hire model did not
+      // exist when it was accepted. Demo-mode only.
+      { id: "job-legacy-hire", customerId: "u-cust-jordan", title: "Backend developer — full-time", category: "software-developer", description: "Local shop needs a backend developer to own our Node + Postgres API layer: endpoints, auth, background jobs and the odd migration. Full-time, remote-friendly with a weekly on-site in Gainesville.", budgetMinCents: 8000000, budgetMaxCents: 11000000, locationLat: 29.64, locationLng: -82.32, locationLabel: "Midtown Gainesville (approx.)", status: "ACCEPTED", type: "JOB", riskLevel: "LICENSED", hiredTalentId: null, hiredAt: null, isExternal: false, externalApplyUrl: null, externalCompany: null, externalSource: null, employmentType: "FULL_TIME", workMode: "REMOTE", minExperienceYears: 4, skillsArray: ["Node.js", "PostgreSQL"], contractTerms: null, preferredDate: "2026-12-01", matchedProLimit: 5, completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: "2026-11-29T09:00:00.000Z" },
       // Phase C demo gigs: one SIMPLE open gig a new talent can take
       // (midpoint $110, inside the $150 ladder cap) and one SIMPLE gig
       // priced above the cap (midpoint $220 — a new taker is blocked).
@@ -90,6 +101,7 @@ export function buildSeed(): StoreData {
       { jobId: "job-deck", streetAddress: "77 SE 41st Ter", unit: "Unit B", zip: "32641", accessNotes: "Boards stacked by the shed." },
       { jobId: "job-tv", streetAddress: "418 NW 8th Ave", unit: null, zip: "32601", accessNotes: null },
       { jobId: "job-dev-hire", streetAddress: "1022 NE 12th St", unit: null, zip: "32601", accessNotes: "Weekly on-site: front office, ring the bell." },
+      { jobId: "job-legacy-hire", streetAddress: "1022 NE 12th St", unit: null, zip: "32601", accessNotes: "Weekly on-site: front office, ring the bell." },
       { jobId: "job-moving-help", streetAddress: "418 NW 8th Ave", unit: null, zip: "32601", accessNotes: "Park in the driveway; truck arrives at 9 AM." },
       { jobId: "job-deep-clean", streetAddress: "1022 NE 12th St", unit: null, zip: "32601", accessNotes: "Key in the lockbox by the front door." },
       { jobId: "job-contract-dev", streetAddress: "418 NW 8th Ave", unit: null, zip: "32601", accessNotes: "Weekly on-site: front office, ring the bell." },
@@ -113,6 +125,10 @@ export function buildSeed(): StoreData {
       { id: "bid-heater-flowright", jobId: "job-waterheater", proId: "u-pro-flowright", totalAmountCents: 95000, proCommissionRateBps: 1000, proCommissionCents: 9500, customerFeeRateBps: 500, customerFeeCents: 4750, netPayoutCents: 85500, proposalText: "Remove and replace the 40-gal gas heater, new expansion tank and drip pan, haul-away included.", status: "ACCEPTED", expiresAt: "2026-11-03T10:00:00.000Z", createdAt: "2026-11-01T13:15:00.000Z" },
       { id: "bid-deck-handyworks", jobId: "job-deck", proId: "u-pro-handyworks", totalAmountCents: 45000, proCommissionRateBps: 1000, proCommissionCents: 4500, customerFeeRateBps: 500, customerFeeCents: 2250, netPayoutCents: 40500, proposalText: "Six boards replaced with matching pressure-treated lumber, railing re-secured, all screws stainless. Half-day job.", status: "PENDING", expiresAt: "2026-11-14T09:45:00.000Z", createdAt: "2026-11-10T11:20:00.000Z" },
       { id: "bid-tv-handyworks", jobId: "job-tv", proId: "u-pro-handyworks", totalAmountCents: 18500, proCommissionRateBps: 1000, proCommissionCents: 1850, customerFeeRateBps: 500, customerFeeCents: 925, netPayoutCents: 16650, proposalText: "Stud-mounted tilt bracket, in-wall cable kit, level-checked and dust-sheeted. About 90 minutes.", status: "ACCEPTED", expiresAt: "2026-11-10T13:05:00.000Z", createdAt: "2026-11-08T15:44:00.000Z" },
+      // Phase F fix: the legacy JOB's old escrow accept — $5,000 total,
+      // worker receives $4,500 after the 10% commission. Rows stay; the
+      // pages stop showing them on a JOB post.
+      { id: "bid-legacy-dev", jobId: "job-legacy-hire", proId: "u-talent-dev", totalAmountCents: 500000, proCommissionRateBps: 1000, proCommissionCents: 50000, customerFeeRateBps: 500, customerFeeCents: 25000, netPayoutCents: 450000, proposalText: "Four years building Node + Postgres services for local shops — happy to own the API layer end to end.", status: "ACCEPTED", expiresAt: "2026-12-05T10:00:00.000Z", createdAt: "2026-11-29T09:15:00.000Z" },
     ],
     chatMessages: [
       { id: "msg-1", jobId: "job-leak", senderId: "u-cust-maya", messageText: "Hi! The drip is about a bowl of water a day. Is this something you can usually fix in one visit?", flagged: false, timestamp: "2026-11-09T16:05:00.000Z" },
@@ -135,6 +151,11 @@ export function buildSeed(): StoreData {
       { id: "ms-heater-2", jobId: "job-waterheater", bidId: "bid-heater-flowright", seq: 2, label: "Balance on completion", amountCents: 66500, status: "UNFUNDED", paymentIntentId: null, transferId: null, createdAt: "2026-11-02T09:05:00.000Z" },
       { id: "ms-tv-1", jobId: "job-tv", bidId: "bid-tv-handyworks", seq: 1, label: "Deposit & materials", amountCents: 5550, status: "UNFUNDED", paymentIntentId: null, transferId: null, createdAt: "2026-11-09T10:15:00.000Z" },
       { id: "ms-tv-2", jobId: "job-tv", bidId: "bid-tv-handyworks", seq: 2, label: "Balance on completion", amountCents: 12950, status: "UNFUNDED", paymentIntentId: null, transferId: null, createdAt: "2026-11-09T10:15:00.000Z" },
+      // Phase F fix: the legacy JOB's old milestones — M1 $1,500 HELD /
+      // M2 $3,500 UNFUNDED on the $5,000 accept. Rows stay; no JOB page
+      // renders them.
+      { id: "ms-legacy-1", jobId: "job-legacy-hire", bidId: "bid-legacy-dev", seq: 1, label: "Deposit & materials", amountCents: 150000, status: "HELD", paymentIntentId: "pi_demo_legacy_1", transferId: null, createdAt: "2026-11-29T09:20:00.000Z" },
+      { id: "ms-legacy-2", jobId: "job-legacy-hire", bidId: "bid-legacy-dev", seq: 2, label: "Balance on completion", amountCents: 350000, status: "UNFUNDED", paymentIntentId: null, transferId: null, createdAt: "2026-11-29T09:20:00.000Z" },
     ],
     changeOrders: [
       { id: "co-panel-1", jobId: "job-panel", proId: "u-pro-sparksafe", description: "Add a whole-home surge protector at the new panel while it is open.", deltaAmountCents: 8500, status: "PROPOSED", approvedAt: null, createdAt: "2026-11-10T07:50:00.000Z" },

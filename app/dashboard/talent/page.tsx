@@ -71,7 +71,8 @@ export default async function TalentDashboardPage({
                     <span className="flex gap-1.5"><JobTypeBadge type={job.type} /><StatusPill status={job.status} /></span>
                   </div>
                   <p className="mt-1 text-sm text-slate-600">
-                    {categoryLabel(job.category)} · Budget {money(job.budgetMinCents)}–{money(job.budgetMaxCents)}
+                    {/* Phase F fix: an invite to a JOB post carries a salary range, not a budget. */}
+                    {categoryLabel(job.category)} · {job.type === "JOB" ? <>Salary {money(job.budgetMinCents)}–{money(job.budgetMaxCents)} / year</> : <>Budget {money(job.budgetMinCents)}–{money(job.budgetMaxCents)}</>}
                     {job.type === "CONTRACT" && job.contractTerms?.durationWeeks ? ` · ${job.contractTerms.durationWeeks} weeks` : ""}
                   </p>
                   <div className="mt-3 flex flex-col gap-3">
@@ -247,7 +248,8 @@ export default async function TalentDashboardPage({
                   <p className="mt-1 text-sm text-slate-600">
                     Application: <span className="font-bold text-slate-800">{a.status}</span>
                     {a.proposedAmountCents !== null ? ` · Proposed ${money(a.proposedAmountCents)}` : " · Pay to discuss"}
-                    {` · Budget ${money(job.budgetMinCents)}–${money(job.budgetMaxCents)}`}
+                    {/* Phase F fix: an application to a JOB post carries a salary range, not a budget. */}
+                    {job.type === "JOB" ? ` · Salary ${money(job.budgetMinCents)}–${money(job.budgetMaxCents)} / year` : ` · Budget ${money(job.budgetMinCents)}–${money(job.budgetMaxCents)}`}
                   </p>
                   <p className="mt-1 line-clamp-2 text-sm text-slate-500">“{a.coverNote}”</p>
                 </li>

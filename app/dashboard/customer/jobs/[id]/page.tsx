@@ -54,9 +54,12 @@ export default async function CustomerJobPage({ params, searchParams }: { params
         </div>
         <span className="flex gap-1.5"><JobTypeBadge type={job.type} />{job.type === "GIG" && <RiskBadge riskLevel={job.riskLevel} />}<StatusPill status={job.status} /></span>
       </div>
-      {sp.error === "confirm" && <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">We couldn&rsquo;t load this job to confirm completion, so <strong>nothing was released</strong>. Please reload the page and try again.</p>}
-      {sp.error === "release" && <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">The release couldn&rsquo;t be completed — any milestone still shown as <strong>HELD</strong> below is still in escrow. This can happen while payments are still clearing. Check the milestone statuses below and try confirming again.</p>}
-      {sp.error === "payout" && <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">Your worker hasn&rsquo;t connected a payout account yet, so the escrow <strong>couldn&rsquo;t be released</strong> — nothing was sent and the money is still safely held. Ask them to connect payouts from their dashboard, then try confirming again.</p>}
+      {/* Phase F fix: release/payout/confirm error banners describe escrow
+          mechanics — they must never render on a JOB post, which has no
+          escrow to release. */}
+      {job.type !== "JOB" && sp.error === "confirm" && <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">We couldn&rsquo;t load this job to confirm completion, so <strong>nothing was released</strong>. Please reload the page and try again.</p>}
+      {job.type !== "JOB" && sp.error === "release" && <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">The release couldn&rsquo;t be completed — any milestone still shown as <strong>HELD</strong> below is still in escrow. This can happen while payments are still clearing. Check the milestone statuses below and try confirming again.</p>}
+      {job.type !== "JOB" && sp.error === "payout" && <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">Your worker hasn&rsquo;t connected a payout account yet, so the escrow <strong>couldn&rsquo;t be released</strong> — nothing was sent and the money is still safely held. Ask them to connect payouts from their dashboard, then try confirming again.</p>}
       <p className="card mt-4 p-5 text-slate-700">{job.description}</p>
 
       <div className="mt-4 flex flex-wrap gap-2">
@@ -185,7 +188,9 @@ export default async function CustomerJobPage({ params, searchParams }: { params
             <Link href={`/dashboard/customer/jobs/${job.id}/schedule`} className="btn-ghost mt-3 text-sm">Manage scheduling</Link>
             {priv && (
               <p className="mt-4 text-sm text-slate-600"><span className="font-semibold">Your address (private):</span> {priv.streetAddress}{priv.unit ? `, ${priv.unit}` : ""}, {priv.zip}
-                <br /><span className="text-xs text-slate-500">{funded ? "Shared with your pro when the deposit was funded." : "Not shared with anyone until your deposit is funded."}</span></p>
+                {/* Phase F fix: a hire has no deposit — the address note
+                    names the hire instead of a funded deposit. */}
+                <br /><span className="text-xs text-slate-500">{job.type === "JOB" ? (hire && hiredTalent ? `Shared with ${hiredTalent.name} when they were hired.` : "Not shared with anyone until you hire someone.") : (funded ? "Shared with your pro when the deposit was funded." : "Not shared with anyone until your deposit is funded.")}</span></p>
             )}
           </section>
 
@@ -219,7 +224,11 @@ export default async function CustomerJobPage({ params, searchParams }: { params
             </section>
           )}
 
-          {!dispute && job.status !== "COMPLETED" && job.status !== "CANCELLED" && (
+          {/* Phase F fix: a dispute freezes held escrow — a hire has none to
+              freeze, so the dispute opener (and its banner) never render on
+              a JOB post. Hires have no escrow-dispute path; a hire complaint
+              is a new feature, not this section. */}
+          {job.type !== "JOB" && !dispute && job.status !== "COMPLETED" && job.status !== "CANCELLED" && (
             <section className="card border-red-200 p-5">
               <h3 className="font-bold text-red-800">Something wrong?</h3>
               <p className="mt-1 text-sm text-slate-600">Opening a dispute freezes all held escrow while our team reviews the job, chat and evidence.</p>
@@ -230,7 +239,7 @@ export default async function CustomerJobPage({ params, searchParams }: { params
               </form>
             </section>
           )}
-          {dispute && <section className="card border-red-200 bg-red-50 p-5 text-sm text-red-800"><strong>Dispute open:</strong> {dispute.reason} — held escrow is frozen pending admin review.</section>}
+          {job.type !== "JOB" && dispute && <section className="card border-red-200 bg-red-50 p-5 text-sm text-red-800"><strong>Dispute open:</strong> {dispute.reason} — held escrow is frozen pending admin review.</section>}
         </div>
       </div>
 

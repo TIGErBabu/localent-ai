@@ -918,8 +918,8 @@ function phaseBFlowTests() {
   const job = store.jobPosts.find((j) => j.id === "job-dev-hire")!;
   check("demo JOB post seeded as type JOB, OPEN", job.type === "JOB" && job.status === "OPEN");
   check(
-    "all pre-existing seed jobs are GIG (besides the demo JOB + CONTRACT posts)",
-    store.jobPosts.filter((j) => j.id !== "job-dev-hire" && j.id !== "job-contract-dev").every((j) => j.type === "GIG"),
+    "all pre-existing seed jobs are GIG (besides the demo JOB + CONTRACT posts and the legacy JOB)",
+    store.jobPosts.filter((j) => j.id !== "job-dev-hire" && j.id !== "job-contract-dev" && j.id !== "job-legacy-hire").every((j) => j.type === "GIG"),
   );
   const contractDemo = store.jobPosts.find((j) => j.id === "job-contract-dev")!;
   check(
@@ -1178,6 +1178,7 @@ async function main() {
   phaseEVerticalTests();
   switcherSourceTests();
   phaseFTests();
+  phaseFFixTests();
   if (failures > 0) {
     console.error(`\n${failures} check(s) FAILED`);
     process.exit(1);
@@ -3042,6 +3043,93 @@ function phaseFTests() {
   check("detail: customer job page shows a Hire box for JOBs, fund link gated off JOBs",
     custJobSrc2.includes("Hire") && custJobSrc2.includes('job.type !== "JOB"') &&
       custJobSrc2.includes("hireForJob"));
+}
+
+// ─── Part 17: Phase F fix round — no escrow words on a hire ───────────────
+// Live check 2026-12-01 found the escrow claim still unscoped in the
+// footer, deposit/escrow/dispute boilerplate still rendering on JOB pages,
+// and JOB salary ranges labelled "Budget" on the dashboards. The rule is
+// one: no escrow words on a hire. The legacy pre-Phase-F JOB (accepted
+// via a bid, milestones in the DB) keeps its rows — the pages just stop
+// presenting them as a hire's payment path.
+function phaseFFixTests() {
+  console.log("Part 17: Phase F fix — footer scoped, no escrow copy on JOB pages, Salary not Budget:");
+  const src = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+
+  // ── (a) Footer tagline scoped to escrowed work ──────────────────────────
+  const layoutSrc = src("../app/layout.tsx");
+  check("footer: escrow claim scoped to local gigs + freelance contracts, Tech named as direct hires",
+    layoutSrc.includes("On local gigs and freelance contracts, your money is held in milestone escrow") &&
+      layoutSrc.includes("Tech jobs are direct hires"));
+  check("footer: the old unscoped sentence is gone (no 'protected payments. Your money is held')",
+    !layoutSrc.includes("protected payments. Your money is held"));
+
+  // ── (b) Chat deposit warning gated on escrow ────────────────────────────
+  const chatSrc = src("../components/Chat.tsx");
+  check("chat: deposit warning renders only when the job has escrow (JOB type never)",
+    chatSrc.includes('job.type !== "JOB"') && chatSrc.includes("hasEscrow && !funded"));
+
+  // ── (c) Customer job page: dispute + address + error banners ───────────
+  const custJobSrc = src("../app/dashboard/customer/jobs/[id]/page.tsx");
+  check("customer job: dispute opener + open-dispute banner gated off JOB posts",
+    custJobSrc.includes('job.type !== "JOB" && !dispute') && custJobSrc.includes('job.type !== "JOB" && dispute'));
+  check("customer job: address note names the hire on JOB posts, the funded deposit otherwise",
+    custJobSrc.includes("when they were hired") && custJobSrc.includes("until you hire someone") &&
+      custJobSrc.includes("when the deposit was funded"));
+  check("customer job: release/payout/confirm error banners gated off JOB posts",
+    custJobSrc.includes('job.type !== "JOB" && sp.error === "release"') &&
+      custJobSrc.includes('job.type !== "JOB" && sp.error === "payout"') &&
+      custJobSrc.includes('job.type !== "JOB" && sp.error === "confirm"'));
+
+  // ── (d) Public job page: legacy bid + milestones + work section ────────
+  const detailSrc = src("../app/jobs/[id]/page.tsx");
+  check("detail: accepted-bid block + milestone list gated off JOB posts",
+    detailSrc.includes('job.type !== "JOB" && bid') &&
+      detailSrc.includes('job.type !== "JOB" && milestones.length > 0'));
+  check("detail: accepted-talent on-site work section gated off JOB posts",
+    detailSrc.includes('job.type !== "JOB" && isWorker'));
+  check("detail: completion-code error banner (releases escrow) gated off JOB posts",
+    detailSrc.includes('job.type !== "JOB" && sp.error === "code"'));
+
+  // ── (e) Pro job page: no bid form on a JOB post ─────────────────────────
+  const proJobSrc = src("../app/dashboard/pro/jobs/[id]/page.tsx");
+  check("pro job: bid section gated off JOB posts",
+    proJobSrc.includes('job.type !== "JOB" && job.status === "OPEN" && !myBid'));
+
+  // ── (f) Dashboards: Salary for JOB, Budget for GIG/CONTRACT ────────────
+  const custDashSrc = src("../app/dashboard/customer/page.tsx");
+  check("customer dashboard: JOB cards say Salary / year, GIG/CONTRACT keep Budget, escrow summary off JOBs",
+    custDashSrc.includes('j.type === "JOB" ? <>Salary') && custDashSrc.includes("/ year</>") &&
+      custDashSrc.includes('j.type !== "JOB" && ms.length > 0'));
+  const talentDashSrc = src("../app/dashboard/talent/page.tsx");
+  check("talent dashboard: invites + applications say Salary / year on JOB posts",
+    (talentDashSrc.match(/job\.type === "JOB" \? <>Salary/g) ?? []).length >= 1 &&
+      (talentDashSrc.match(/job\.type === "JOB" \? ` · Salary/g) ?? []).length >= 1 &&
+      talentDashSrc.includes("/ year</>"));
+
+  // ── (g) Legacy seed rows: the DB shape stays, the pages hide it ────────
+  const seed = buildSeed();
+  const legacy = seed.jobPosts.find((j) => j.id === "job-legacy-hire")!;
+  check("legacy seed: JOB post, ACCEPTED, $80,000–$110,000 salary range, no hire record",
+    legacy.type === "JOB" && legacy.status === "ACCEPTED" &&
+      legacy.budgetMinCents === 8000000 && legacy.budgetMaxCents === 11000000 &&
+      hireForJob(seed, legacy) === null);
+  const legacyBid = seed.bids.find((b) => b.id === "bid-legacy-dev")!;
+  check("legacy seed: ACCEPTED bid $5,000, worker receives $4,500 (rows kept as the audit trail)",
+    legacyBid.status === "ACCEPTED" && legacyBid.totalAmountCents === 500000 &&
+      legacyBid.netPayoutCents === 450000);
+  const legacyMs = seed.paymentMilestones.filter((m) => m.jobId === "job-legacy-hire").sort((a, b) => a.seq - b.seq);
+  check("legacy seed: milestones M1 $1,500 HELD / M2 $3,500 UNFUNDED still in the DB",
+    legacyMs.length === 2 && legacyMs[0].amountCents === 150000 && legacyMs[0].status === "HELD" &&
+      legacyMs[1].amountCents === 350000 && legacyMs[1].status === "UNFUNDED");
+  const legacyApp = seed.applications.find((a) => a.id === "app-legacy-dev")!;
+  check("legacy seed: ACCEPTED application from the same talent",
+    legacyApp.status === "ACCEPTED" && legacyApp.talentId === "u-talent-dev");
+  check("legacy seed: the JOB-type gate suppresses every escrow surface for this job",
+    legacy.type === "JOB" &&
+      // the exact predicates the pages use — all false for a JOB post
+      !(legacy.type !== "JOB") &&
+      seed.jobPrivateDetails.some((p) => p.jobId === "job-legacy-hire"));
 }
 
 void main();

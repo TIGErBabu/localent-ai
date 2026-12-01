@@ -89,7 +89,7 @@ export default async function JobDetailPage({
       {sp.applied === "1" && <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">Application sent — the employer can see your profile and resume. We&rsquo;ll notify you if you&rsquo;re shortlisted or accepted.</p>}
       {sp.apply === "already" && <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">You&rsquo;ve already applied to this post — your application is below.</p>}
       {sp.apply === "error" && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">That application couldn&rsquo;t be sent. Check the form and try again.</p>}
-      {sp.error === "code" && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">That completion code didn&rsquo;t match. Ask the customer for the code again — it only releases escrow when it matches.</p>}
+      {job.type !== "JOB" && sp.error === "code" && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">That completion code didn&rsquo;t match. Ask the customer for the code again — it only releases escrow when it matches.</p>}
       {sp.error === "evidence" && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">Add a before photo and an after photo before requesting completion.</p>}
       {sp.error === "photo" && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">Choose a photo to upload (JPG, PNG or WebP, 5 MB max).</p>}
       {sp.error === "photofailed" && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">The photo couldn&rsquo;t be saved — try again.</p>}
@@ -168,7 +168,10 @@ export default async function JobDetailPage({
             {job.contractTerms.renewal ? "renewal possible" : "no renewal"}
           </p>
         )}
-        {bid && (
+        {/* Phase F fix: a JOB page must never present escrow milestone UI —
+            the legacy pre-Phase-F JOBs keep their bid + milestones in the
+            DB, but the page stops showing them as a hire's payment path. */}
+        {job.type !== "JOB" && bid && (
           <p className="mt-2 text-sm text-slate-600">
             Accepted: {money(bid.totalAmountCents)} — worker receives {money(bid.netPayoutCents)} after the {bid.proCommissionRateBps / 100}% commission. Service fee: {money(bid.customerFeeCents)}.
             <br />Taken by <span className="font-semibold text-slate-800">{workerUser?.name ?? "Localent worker"}</span>{" "}
@@ -176,7 +179,7 @@ export default async function JobDetailPage({
             <Stars value={workerRating.avg} count={workerRating.count} />
           </p>
         )}
-        {milestones.length > 0 && (
+        {job.type !== "JOB" && milestones.length > 0 && (
           <ul className="mt-3 space-y-2">
             {milestones.map((m) => (
               <li key={m.id} className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-2 text-sm">
@@ -363,8 +366,10 @@ export default async function JobDetailPage({
 
       {/* ── Accepted talent: on-site work (escrowed gigs/contracts only — a
           hire has no check-in, photos or completion code; the salary is
-          agreed directly). ─────────────────────────────── */}
-      {isWorker && user?.role === "TALENT" && job.status !== "HIRED" && (
+          agreed directly). Phase F fix: gated off JOB posts entirely, so
+          the legacy pre-Phase-F JOBs (accepted via a bid, milestones in
+          the DB) never show escrow machinery to their talent either. ── */}
+      {job.type !== "JOB" && isWorker && user?.role === "TALENT" && job.status !== "HIRED" && (
         <section className="card p-5">
           <h2 className="font-bold text-slate-900">Your work on this job</h2>
           <p className="mt-1 text-sm text-slate-500">You were accepted for this post. Check in on site, add before/after photos, then enter the customer&rsquo;s completion code to request release.</p>

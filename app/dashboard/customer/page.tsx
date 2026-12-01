@@ -44,10 +44,13 @@ export default async function CustomerOverview() {
               </div>
               <p className="mt-1 line-clamp-2 text-sm text-slate-500">{j.description}</p>
               <p className="mt-3 text-sm text-slate-600">
-                Budget {money(j.budgetMinCents)}–{money(j.budgetMaxCents)}
+                {/* Phase F fix: a JOB post pays a salary, not a budget —
+                    and its legacy milestones (if any) are never shown as
+                    escrow on a hire. */}
+                {j.type === "JOB" ? <>Salary {money(j.budgetMinCents)}–{money(j.budgetMaxCents)} / year</> : <>Budget {money(j.budgetMinCents)}–{money(j.budgetMaxCents)}</>}
                 {pending > 0 && <span className="ml-2 font-semibold text-trust">· {pending} bid{pending === 1 ? "" : "s"} waiting</span>}
                 {pendingApps > 0 && <span className="ml-2 font-semibold text-trust">· {pendingApps} application{pendingApps === 1 ? "" : "s"} waiting</span>}
-                {ms.length > 0 && <span className="ml-2">· Escrow: {ms.map((m) => `${m.seq}:${m.status}`).join(" · ")}</span>}
+                {j.type !== "JOB" && ms.length > 0 && <span className="ml-2">· Escrow: {ms.map((m) => `${m.seq}:${m.status}`).join(" · ")}</span>}
               </p>
             </Link>
           );
