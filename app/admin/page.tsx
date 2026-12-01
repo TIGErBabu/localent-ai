@@ -27,7 +27,7 @@ export default async function AdminOverviewPage() {
     count: data.users.filter((u) => u.role === role).length,
   }));
 
-  const jobStatuses = ["OPEN", "ACCEPTED", "SCHEDULED", "IN_PROGRESS", "COMPLETED", "DISPUTED", "CANCELLED"] as const;
+  const jobStatuses = ["OPEN", "ACCEPTED", "SCHEDULED", "IN_PROGRESS", "COMPLETED", "DISPUTED", "CANCELLED", "CLOSED"] as const;
   const jobsByStatus = jobStatuses.map((status) => ({
     label: status.replace(/_/g, " "),
     count: data.jobPosts.filter((j) => j.status === status).length,

@@ -167,7 +167,7 @@ export default async function ProJobPage({ params, searchParams }: { params: Pro
                 </form>
               </section>
 
-              {job.status !== "COMPLETED" && job.status !== "CANCELLED" && (
+              {job.status !== "COMPLETED" && job.status !== "CANCELLED" && job.status !== "CLOSED" && (
                 <section className="card border-red-200 p-5">
                   <h3 className="font-bold text-red-800">Problem with this job?</h3>
                   <form action={openDisputeAction} className="mt-2 flex gap-2">

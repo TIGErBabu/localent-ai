@@ -3,13 +3,14 @@ import { money, fmtDate } from "@/lib/utils";
 import { StatusPill, Empty } from "@/components/ui";
 import { requireRole } from "@/lib/session";
 import { AdminNav } from "@/components/DashNav";
-import { postExternalListingAction } from "@/app/actions";
+import { postExternalListingAction, adminRemoveJobAction } from "@/app/actions";
+import ConfirmSubmit from "@/components/ConfirmSubmit";
 import { allCategoriesForVertical } from "@/lib/config";
 
 export default async function AdminJobsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ external?: string }>;
+  searchParams: Promise<{ external?: string; removed?: string; error?: string }>;
 }) {
   const admin = await requireRole("ADMIN");
   const sp = await searchParams;
@@ -25,6 +26,8 @@ export default async function AdminJobsPage({
         <p className="mt-1 text-sm text-slate-500">
           Signed in as {admin.name}. All {jobs.length} jobs posted on Localent, with accepted pros and escrow held.
         </p>
+        {sp.removed === "1" && <p className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">Post removed — closed and hidden from public browse. The row is kept for audit.</p>}
+        {sp.error === "escrow-held" && <p className="mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">That post can&rsquo;t be removed while escrow is held — resolve it via disputes first.</p>}
       </div>
 
       {/* Phase F: external Tech listings — curated only. A real vacancy at
@@ -86,6 +89,7 @@ export default async function AdminJobsPage({
                 <th className="px-4 py-3 font-bold">Accepted pro</th>
                 <th className="px-4 py-3 font-bold">Escrow held</th>
                 <th className="px-4 py-3 font-bold">Created</th>
+                <th className="px-4 py-3 font-bold">Remove</th>
               </tr>
             </thead>
             <tbody>
@@ -124,6 +128,22 @@ export default async function AdminJobsPage({
                       {escrowHeldCents > 0 ? money(escrowHeldCents) : "—"}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-slate-500">{fmtDate(job.createdAt)}</td>
+                    <td className="whitespace-nowrap px-4 py-3">
+                      {/* Close controls: soft remove only — sets CLOSED and
+                          writes an audit entry; never a hard delete, never
+                          strands held escrow (the action rejects it). */}
+                      {job.status === "CLOSED" ? (
+                        <span className="text-xs font-semibold text-zinc-500">Removed</span>
+                      ) : (
+                        <ConfirmSubmit
+                          action={adminRemoveJobAction}
+                          message={`Remove “${job.title}”? It will be closed and hidden from public browse. The row is kept for audit.`}
+                          buttonLabel="Remove"
+                          buttonClassName="btn-ghost px-3 py-1.5 text-sm text-red-700"
+                          hidden={{ jobId: job.id }}
+                        />
+                      )}
+                    </td>
                   </tr>
                 );
               })}

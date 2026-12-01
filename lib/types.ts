@@ -2,7 +2,7 @@
 // The demo data adapter (lib/store.ts) serves these; production swaps in Prisma.
 
 export type Role = "CUSTOMER" | "PRO" | "TALENT" | "ADMIN";
-export type JobStatus = "OPEN" | "ACCEPTED" | "SCHEDULED" | "IN_PROGRESS" | "COMPLETED" | "DISPUTED" | "CANCELLED" | "HIRED";
+export type JobStatus = "OPEN" | "ACCEPTED" | "SCHEDULED" | "IN_PROGRESS" | "COMPLETED" | "DISPUTED" | "CANCELLED" | "HIRED" | "CLOSED";
 export type BidStatus = "PENDING" | "ACCEPTED" | "REJECTED" | "EXPIRED";
 export type MilestoneStatus = "UNFUNDED" | "HELD" | "RELEASED" | "REFUNDED";
 export type VerificationTier = "NONE" | "BASIC_ID" | "VERIFIED_PRO";

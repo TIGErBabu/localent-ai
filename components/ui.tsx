@@ -218,6 +218,9 @@ const STATUS_STYLES: Record<JobStatus, string> = {
   COMPLETED: "bg-trust-soft text-trust",
   DISPUTED: "bg-red-100 text-red-800",
   CANCELLED: "bg-slate-200 text-slate-600",
+  // Close controls: poster-closed or admin-removed. Zinc, not slate,
+  // so a closed post reads differently from a cancelled (dispute) one.
+  CLOSED: "bg-zinc-200 text-zinc-600",
   // Phase F: a JOB post whose application was accepted — a hire, not an
   // escrowed engagement. No pay page, no milestones.
   HIRED: "bg-emerald-100 text-emerald-800",

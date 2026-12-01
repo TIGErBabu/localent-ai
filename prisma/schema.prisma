@@ -44,6 +44,11 @@ enum JobStatus {
   COMPLETED
   DISPUTED
   CANCELLED
+  // Close controls: poster-closed or admin-removed. The post leaves
+  // public browse (OPEN-only) but the row stays for audit; the owner
+  // can reopen it. Never strands escrow — close/remove are blocked
+  // while any milestone is HELD.
+  CLOSED
   // Phase F: a JOB post whose application was accepted — a hire, not an
   // escrowed engagement (no bid, no milestones, no pay page).
   HIRED

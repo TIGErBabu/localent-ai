@@ -12,6 +12,7 @@ import { acceptApplicationInStore, acceptBidInStore, bookPackageInStore, canBidO
 import { takeGigInStore, bidGateReason } from "@/lib/phase-c";
 import { completeContractForJob, endContractInStore, maybeCreateContract, parseAvailability, parseContractTerms, respondInvitationInStore, sendInvitationInStore, terminateContractForJob } from "@/lib/phase-d";
 import { createExternalListingInStore, createJobPostInStore, parseTalentIntake, resolveRoleCategory } from "@/lib/phase-f";
+import { adminRemoveJobPostInStore, closeJobPostInStore, reopenJobPostInStore } from "@/lib/close-controls";
 import { canChat, isJobCustomer, isJobPro } from "@/lib/policy";
 import { computeSplit, maskContacts, milestoneShare, money, normalizeWebsite, nowIso, roundCoord, slugify, uid, GAINESVILLE_CENTER } from "@/lib/utils";
 import { deleteResumeFile, uploadEvidence, uploadResume, validateEvidenceFile, validateResumeFile } from "@/lib/storage";
@@ -381,6 +382,51 @@ export async function postExternalListingAction(fd: FormData) {
   if (!created.ok) redirect(`/admin/jobs?external=${encodeURIComponent(created.error)}`);
   await persist();
   redirect(`/jobs/${created.job.id}?v=tech`);
+}
+
+// ─── Close controls (poster close + reopen, admin remove) ────────────────────
+// No hard delete anywhere in the app: closing/removing sets status CLOSED
+// (lib/close-controls.ts). The guards live in the store functions so the
+// unit suite can exercise them; the actions below only map the caller and
+// the redirect. A non-owner close/reopen never lands on the job page
+// (the owner-only page 404s for them) — it goes back to their dashboard.
+export async function closeJobAction(fd: FormData) {
+  const user = await me();
+  const job = findJob(s(fd, "jobId"));
+  if (!job) redirect("/dashboard/customer");
+  const res = closeJobPostInStore(db(), job, user);
+  if (!res.ok) {
+    redirect(res.error === "not-owner" ? "/dashboard/customer" : `/dashboard/customer/jobs/${job.id}?error=${res.error}`);
+  }
+  await persist();
+  redirect(`/dashboard/customer/jobs/${job.id}?closed=1`);
+}
+
+export async function reopenJobAction(fd: FormData) {
+  const user = await me();
+  const job = findJob(s(fd, "jobId"));
+  if (!job) redirect("/dashboard/customer");
+  const res = reopenJobPostInStore(db(), job, user);
+  if (!res.ok) {
+    redirect(res.error === "not-owner" ? "/dashboard/customer" : `/dashboard/customer/jobs/${job.id}?error=${res.error}`);
+  }
+  await persist();
+  redirect(`/dashboard/customer/jobs/${job.id}?reopened=1`);
+}
+
+export async function adminRemoveJobAction(fd: FormData) {
+  const admin = await me();
+  if (admin.role !== "ADMIN") redirect("/login");
+  const job = findJob(s(fd, "jobId"));
+  if (!job) redirect("/admin/jobs");
+  const prevStatus = job.status;
+  const res = adminRemoveJobPostInStore(db(), job, admin);
+  if (!res.ok) redirect(`/admin/jobs?error=${res.error}`);
+  if (!res.alreadyClosed) {
+    audit(admin, "REMOVE_JOB", "JOB_POST", job.id, `Removed “${job.title}” (was ${prevStatus}). Post closed; row kept for audit.`);
+  }
+  await persist();
+  redirect("/admin/jobs?removed=1");
 }
 
 // ─── Bids ────────────────────────────────────────────────────────────────────

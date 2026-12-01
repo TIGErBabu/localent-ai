@@ -9,9 +9,10 @@ import { RATE_TYPE_LABELS } from "@/lib/types";
 import { StatusPill, TierBadge, JobTypeBadge, RiskBadge, Stars, ContractBox } from "@/components/ui";
 import { CustomerNav } from "@/components/DashNav";
 import Chat from "@/components/Chat";
-import { decideChangeOrderAction, confirmCompletionAction, openDisputeAction } from "@/app/actions";
+import { decideChangeOrderAction, confirmCompletionAction, openDisputeAction, closeJobAction, reopenJobAction } from "@/app/actions";
+import ConfirmSubmit from "@/components/ConfirmSubmit";
 
-export default async function CustomerJobPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string }> }) {
+export default async function CustomerJobPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; closed?: string; reopened?: string }> }) {
   const user = await requireRole("CUSTOMER");
   const { id } = await params;
   const sp = await searchParams;
@@ -21,6 +22,9 @@ export default async function CustomerJobPage({ params, searchParams }: { params
   const bids = bidsForJob(job.id);
   const apps = applicationsForJob(job.id);
   const milestones = milestonesForJob(job.id);
+  // Close controls: the Close button only renders when close is actually
+  // allowed (OPEN + no held escrow); held escrow keeps the dispute path.
+  const heldEscrow = milestones.some((m) => m.status === "HELD");
   const appt = appointmentForJob(job.id);
   const priv = privateDetails(job.id);
   const funded = milestone1Funded(job.id);
@@ -60,13 +64,31 @@ export default async function CustomerJobPage({ params, searchParams }: { params
       {job.type !== "JOB" && sp.error === "confirm" && <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">We couldn&rsquo;t load this job to confirm completion, so <strong>nothing was released</strong>. Please reload the page and try again.</p>}
       {job.type !== "JOB" && sp.error === "release" && <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">The release couldn&rsquo;t be completed — any milestone still shown as <strong>HELD</strong> below is still in escrow. This can happen while payments are still clearing. Check the milestone statuses below and try confirming again.</p>}
       {job.type !== "JOB" && sp.error === "payout" && <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">Your worker hasn&rsquo;t connected a payout account yet, so the escrow <strong>couldn&rsquo;t be released</strong> — nothing was sent and the money is still safely held. Ask them to connect payouts from their dashboard, then try confirming again.</p>}
+      {sp.closed === "1" && <p className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">Post closed — it no longer appears in public browse. You can reopen it below.</p>}
+      {sp.reopened === "1" && <p className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">Post reopened — it&rsquo;s live in public browse again.</p>}
+      {sp.error === "escrow-held" && <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">This post can&rsquo;t be closed while escrow is held. Resolve it through completion or a dispute first.</p>}
+      {sp.error === "not-open" && <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">This post is no longer open, so it can&rsquo;t be closed.</p>}
+      {sp.error === "not-closed" && <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">This post isn&rsquo;t closed, so it can&rsquo;t be reopened.</p>}
+      {job.status === "CLOSED" && <p className="mt-4 rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm font-medium text-zinc-700">This post is closed — it no longer appears in public browse. Reopen it below if that was a mistake.</p>}
       <p className="card mt-4 p-5 text-slate-700">{job.description}</p>
 
       <div className="mt-4 flex flex-wrap gap-2">
         {job.status === "OPEN" && bids.length > 0 && <Link href={`/dashboard/customer/jobs/${job.id}/bids`} className="btn-action">Compare {bids.filter((b) => b.status === "PENDING").length} bid(s)</Link>}
         {job.status === "OPEN" && apps.length > 0 && <Link href={`/jobs/${job.id}#applications`} className="btn-action">Review {apps.filter((a) => a.status === "PENDING").length} application(s)</Link>}
-        {job.type !== "JOB" && milestones.some((m) => m.status === "UNFUNDED") && job.status !== "CANCELLED" && <Link href={`/dashboard/customer/jobs/${job.id}/pay`} className="btn-action">Fund escrow milestone</Link>}
+        {job.type !== "JOB" && milestones.some((m) => m.status === "UNFUNDED") && job.status !== "CANCELLED" && job.status !== "CLOSED" && <Link href={`/dashboard/customer/jobs/${job.id}/pay`} className="btn-action">Fund escrow milestone</Link>}
         <Link href={`/dashboard/customer/jobs/${job.id}/schedule`} className="btn-ghost">Scheduling</Link>
+        {job.status === "OPEN" && !heldEscrow && (
+          <ConfirmSubmit action={closeJobAction} message={`Close “${job.title}”? It will leave public browse immediately. You can reopen it later.`} buttonLabel="Close post" buttonClassName="btn-ghost text-red-700" hidden={{ jobId: job.id }} />
+        )}
+        {heldEscrow && (
+          <span className="self-center text-sm text-slate-500">Escrow is held — close this post via completion or a dispute.</span>
+        )}
+        {job.status === "CLOSED" && (
+          <form action={reopenJobAction}>
+            <input type="hidden" name="jobId" value={job.id} />
+            <button className="btn-ghost" type="submit">Reopen post</button>
+          </form>
+        )}
         {job.status === "COMPLETED" && <Link href={`/dashboard/customer/jobs/${job.id}/review`} className="btn-trust">Leave a verified review</Link>}
       </div>
 
@@ -228,7 +250,7 @@ export default async function CustomerJobPage({ params, searchParams }: { params
               freeze, so the dispute opener (and its banner) never render on
               a JOB post. Hires have no escrow-dispute path; a hire complaint
               is a new feature, not this section. */}
-          {job.type !== "JOB" && !dispute && job.status !== "COMPLETED" && job.status !== "CANCELLED" && (
+          {job.type !== "JOB" && !dispute && job.status !== "COMPLETED" && job.status !== "CANCELLED" && job.status !== "CLOSED" && (
             <section className="card border-red-200 p-5">
               <h3 className="font-bold text-red-800">Something wrong?</h3>
               <p className="mt-1 text-sm text-slate-600">Opening a dispute freezes all held escrow while our team reviews the job, chat and evidence.</p>

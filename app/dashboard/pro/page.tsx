@@ -10,7 +10,7 @@ export default async function ProOverview() {
   const profile = profileByUserId(user.id);
   const myBids = db().bids.filter((b) => b.proId === user.id);
   const acceptedJobIds = myBids.filter((b) => b.status === "ACCEPTED").map((b) => b.jobId);
-  const activeJobs = db().jobPosts.filter((j) => acceptedJobIds.includes(j.id) && !["COMPLETED", "CANCELLED"].includes(j.status));
+  const activeJobs = db().jobPosts.filter((j) => acceptedJobIds.includes(j.id) && !["COMPLETED", "CANCELLED", "CLOSED"].includes(j.status));
   const leads = db().jobPosts.filter((j) => j.status === "OPEN" && !myBids.some((b) => b.jobId === j.id) && profile && matchProsForJob(j).some((m) => m.profile.userId === user.id));
   const pendingNet = activeJobs.reduce((s, j) => {
     const bid = myBids.find((b) => b.jobId === j.id && b.status === "ACCEPTED");

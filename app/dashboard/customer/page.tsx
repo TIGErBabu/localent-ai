@@ -25,7 +25,7 @@ export default async function CustomerOverview() {
         <Link href="/dashboard/customer/jobs/new" className="btn-action">+ Post a job</Link>
       </div>
       <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="card p-5"><p className="text-sm font-semibold text-slate-500">Active jobs</p><p className="mt-1 text-3xl font-extrabold text-trust">{jobs.filter((j) => !["COMPLETED", "CANCELLED"].includes(j.status)).length}</p></div>
+        <div className="card p-5"><p className="text-sm font-semibold text-slate-500">Active jobs</p><p className="mt-1 text-3xl font-extrabold text-trust">{jobs.filter((j) => !["COMPLETED", "CANCELLED", "CLOSED"].includes(j.status)).length}</p></div>
         <div className="card p-5"><p className="text-sm font-semibold text-slate-500">Bids awaiting your decision</p><p className="mt-1 text-3xl font-extrabold text-trust">{awaiting}</p></div>
         <div className="card p-5"><p className="text-sm font-semibold text-slate-500">Applications awaiting review</p><p className="mt-1 text-3xl font-extrabold text-trust">{awaitingApps}</p></div>
         <div className="card p-5"><p className="text-sm font-semibold text-slate-500">Held safely in escrow</p><p className="mt-1 text-3xl font-extrabold text-trust">{money(held)}</p></div>

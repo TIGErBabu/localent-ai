@@ -113,8 +113,15 @@ import {
   acceptApplicationInStore,
   acceptBidInStore,
   bookPackageInStore,
+  canApplyToJob,
+  canBidOnJob,
   submitApplicationInStore,
 } from "../lib/phase-b";
+import {
+  adminRemoveJobPostInStore,
+  closeJobPostInStore,
+  reopenJobPostInStore,
+} from "../lib/close-controls";
 import {
   bidGateReason,
   budgetMidpointCents,
@@ -1184,6 +1191,7 @@ async function main() {
   phaseFFixTests();
   gatewayLeakTests();
   fixesRoundTests();
+  closeControlsTests();
   if (failures > 0) {
     console.error(`\n${failures} check(s) FAILED`);
     process.exit(1);
@@ -3346,6 +3354,247 @@ function fixesRoundTests() {
       freelanceSrc.includes("not off-platform like a Tech hire"));
   check("freelance resume (source): existing CTAs untouched",
     freelanceSrc.includes("Join as a Founding Freelancer") && freelanceSrc.includes("Post a Project Brief"));
+}
+
+// ─── Part 20: close controls — poster close + reopen, admin remove ────────
+// A post is never hard-deleted in the app: close/remove sets status CLOSED
+// (new enum value). The guards live in lib/close-controls.ts so they are
+// exercisable here; the server actions only map the caller + redirect, and
+// the admin audit entry is written by the action, not the store function.
+function closeControlsTests() {
+  console.log("Part 20: close controls — CLOSED status, poster close/reopen, admin remove:");
+  const src = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+
+  // ── (a) The status exists end to end ──────────────────────────────────────
+  check("closed: JobStatus enum gains CLOSED (schema)",
+    /enum JobStatus \{[\s\S]*?^\s*CLOSED$/m.test(src("../prisma/schema.prisma")));
+  check("closed: lib/types JobStatus union gains \"CLOSED\"",
+    src("../lib/types.ts").includes('"CLOSED"'));
+  check("closed: StatusPill has a CLOSED style (zinc, distinct from CANCELLED slate)",
+    src("../components/ui.tsx").includes('CLOSED: "bg-zinc-200 text-zinc-600"'));
+  check("closed: migration is exactly one statement adding the enum value",
+    src("../docs/ADD_JOB_CLOSED_STATUS.sql").trim() === `ALTER TYPE "JobStatus" ADD VALUE 'CLOSED';`);
+  check("closed: migration file is in the repo docs (staged for the post-push apply)",
+    src("../docs/ADD_JOB_CLOSED_STATUS.sql").length > 0);
+
+  // Public browse is OPEN-only: a CLOSED post vanishes from search, and no
+  // bid/apply/take path accepts it (all three guards require OPEN).
+  const seed = buildSeed();
+  const moving = seed.jobPosts.find((j) => j.id === "job-moving-help")!;
+  moving.status = "CLOSED";
+  check("closed: public browse excludes CLOSED posts (seed moving gig closed → absent)",
+    !searchJobsInVertical(seed, "local", { scope: "usa" }).some((j) => j.id === "job-moving-help"));
+  check("closed: bid/apply/take all refuse a CLOSED post",
+    !canBidOnJob(moving) && !canApplyToJob(moving) &&
+      !takeEligibility(seed, moving, seed.users.find((u) => u.id === "u-talent-dev")!).ok);
+  check("closed: dashboards exclude CLOSED from active counts (source)",
+    src("../app/dashboard/customer/page.tsx").includes('"CLOSED"') &&
+      src("../app/dashboard/pro/page.tsx").includes('"CLOSED"'));
+
+  // ── (b) Poster close / reopen ─────────────────────────────────────────────
+  const ISO_C = "2026-12-01T10:00:00.000Z";
+  const mkUser = (id: string, role: "CUSTOMER" | "ADMIN" | "TALENT", email: string) => ({
+    id, email, passwordHash: "h", role, name: id, phoneNumber: null, phoneVerified: false, createdAt: ISO_C,
+  });
+  const owner = mkUser("u-owner", "CUSTOMER", "owner@test.dev");
+  const other = mkUser("u-other", "CUSTOMER", "other@test.dev");
+  const admin = mkUser("u-admin", "ADMIN", "admin@test.dev");
+  const talent = mkUser("u-talent", "TALENT", "talent@test.dev");
+  const gigInput = (over: Record<string, unknown> = {}) => ({
+    type: "GIG" as const,
+    title: "Fix the fence",
+    category: "handyman",
+    description: "Fence panel loose.",
+    budgetMinDollars: 100,
+    budgetMaxDollars: 200,
+    salaryMinDollars: null,
+    salaryMaxDollars: null,
+    riskLevelChoice: null,
+    locationLabel: "Gainesville, FL",
+    preferredDate: null,
+    streetAddress: "418 NW 8th Ave",
+    unit: null,
+    zip: "32601",
+    accessNotes: null,
+    contractTermsRaw: null,
+    employmentType: null,
+    workMode: null,
+    minExperienceYears: null,
+    skills: "",
+    ...over,
+  });
+  const store = emptyStoreData();
+  store.users.push(owner, other, admin, talent);
+  const created = createJobPostInStore(store, owner, gigInput());
+  check("close: owner posts an OPEN gig (setup)", created.ok, created.ok ? "" : created.error);
+  const gig = created.ok ? created.job : (null as unknown as JobPost);
+  check("close: owner closes their own OPEN post with no escrow → CLOSED",
+    closeJobPostInStore(store, gig, owner).ok && gig.status === "CLOSED");
+  check("close: non-owner close is rejected (not-owner), post stays CLOSED (owner's close stands)",
+    (() => {
+      const r = closeJobPostInStore(store, gig, other);
+      return !r.ok && r.error === "not-owner" && gig.status === "CLOSED";
+    })());
+  check("close: closing a non-OPEN post is rejected (not-open)",
+    (() => {
+      const r = closeJobPostInStore(store, gig, owner);
+      return !r.ok && r.error === "not-open";
+    })());
+  check("reopen: owner reopens their CLOSED post → OPEN",
+    reopenJobPostInStore(store, gig, owner).ok && gig.status === "OPEN");
+  check("reopen: non-owner reopen is rejected (not-owner), post stays OPEN",
+    (() => {
+      const r = reopenJobPostInStore(store, gig, other);
+      return !r.ok && r.error === "not-owner" && gig.status === "OPEN";
+    })());
+  check("reopen: reopening an OPEN post is rejected (not-closed)",
+    (() => {
+      const r = reopenJobPostInStore(store, gig, owner);
+      return !r.ok && r.error === "not-closed";
+    })());
+  check("close: non-owner close of an OPEN post is rejected and the post stays OPEN",
+    (() => {
+      const r = closeJobPostInStore(store, gig, other);
+      return !r.ok && r.error === "not-owner" && gig.status === "OPEN";
+    })());
+
+  // Escrow guard: a HELD milestone blocks close AND reopen; an accepted
+  // bid with only UNFUNDED milestones does not block close.
+  const heldStore = emptyStoreData();
+  heldStore.users.push(owner, other, admin, talent);
+  const heldCreated = createJobPostInStore(heldStore, owner, gigInput({
+    title: "Move the sofa", category: "moving", riskLevelChoice: "SIMPLE",
+    budgetMinDollars: 110, budgetMaxDollars: 110,
+  }));
+  check("close (setup): SIMPLE moving gig posted", heldCreated.ok);
+  const heldGig = heldCreated.ok ? heldCreated.job : (null as unknown as JobPost);
+  const taken = takeGigInStore(heldStore, heldGig, talent);
+  check("close (setup): talent takes the gig → ACCEPTED bid, UNFUNDED milestones",
+    taken.ok && heldGig.status === "ACCEPTED" &&
+      heldStore.paymentMilestones.filter((m) => m.jobId === heldGig.id).length === 2,
+    taken.ok ? "" : taken.error);
+  check("close: close is rejected on a non-OPEN (ACCEPTED) post even with no money held",
+    (() => {
+      const r = closeJobPostInStore(heldStore, heldGig, owner);
+      return !r.ok && r.error === "not-open";
+    })());
+  // The guard looks at HELD only: UNFUNDED milestones on an OPEN post do
+  // not block close (nothing funded, nothing stranded). The milestone row
+  // below is pushed directly, the way the file's milestoneRow helper
+  // builds rows — the funded state is what fundMilestoneAction produces.
+  const unfundedStore = emptyStoreData();
+  unfundedStore.users.push(owner, other, admin, talent);
+  const unfundedCreated = createJobPostInStore(unfundedStore, owner, gigInput({ title: "Move the boxes" }));
+  const unfundedGig = unfundedCreated.ok ? unfundedCreated.job : (null as unknown as JobPost);
+  unfundedStore.paymentMilestones.push({
+    id: "m-unfunded-1", jobId: unfundedGig.id, bidId: "b-none", seq: 1,
+    label: "Deposit & materials", amountCents: 3300, status: "UNFUNDED",
+    paymentIntentId: null, transferId: null, createdAt: ISO_C,
+  });
+  check("close: UNFUNDED milestones on an OPEN post do not block close (nothing funded)",
+    closeJobPostInStore(unfundedStore, unfundedGig, owner).ok && unfundedGig.status === "CLOSED");
+  // Flip the taken gig's M1 to HELD (the funded state fundMilestoneAction
+  // produces) and pin the guard on both close and reopen paths. The escrow
+  // check runs before the status check, so the taken (ACCEPTED) gig with
+  // money held reports escrow-held, not not-open.
+  const m1 = heldStore.paymentMilestones.find((m) => m.jobId === heldGig.id && m.seq === 1)!;
+  m1.status = "HELD";
+  check("close: HELD escrow blocks close (escrow-held), post stays ACCEPTED",
+    (() => {
+      const r = closeJobPostInStore(heldStore, heldGig, owner);
+      return !r.ok && r.error === "escrow-held" && heldGig.status === "ACCEPTED";
+    })());
+  heldGig.status = "CLOSED"; // the state a close-then-fund race would leave; reopen must still refuse
+  check("reopen: HELD escrow blocks reopen (escrow-held), post stays CLOSED",
+    (() => {
+      const r = reopenJobPostInStore(heldStore, heldGig, owner);
+      return !r.ok && r.error === "escrow-held" && heldGig.status === "CLOSED";
+    })());
+
+  // ── (c) Admin remove ──────────────────────────────────────────────────────
+  const adminStore = emptyStoreData();
+  adminStore.users.push(owner, other, admin, talent);
+  const aCreated = createJobPostInStore(adminStore, owner, gigInput({ title: "Admin removes this" }));
+  const aGig = aCreated.ok ? aCreated.job : (null as unknown as JobPost);
+  check("remove: admin removes an OPEN post → CLOSED",
+    adminRemoveJobPostInStore(adminStore, aGig, admin).ok && aGig.status === "CLOSED");
+  check("remove: removing an already-CLOSED post is an idempotent ok (alreadyClosed, stays CLOSED)",
+    (() => {
+      const r = adminRemoveJobPostInStore(adminStore, aGig, admin);
+      return r.ok && r.alreadyClosed === true && aGig.status === "CLOSED";
+    })());
+  check("remove: non-admin remove is rejected (not-admin)",
+    (() => {
+      const s2 = emptyStoreData();
+      s2.users.push(owner, other, admin, talent);
+      const c2 = createJobPostInStore(s2, owner, gigInput({ title: "Not yours to remove" }));
+      const j2 = c2.ok ? c2.job : (null as unknown as JobPost);
+      const r = adminRemoveJobPostInStore(s2, j2, other);
+      return !r.ok && r.error === "not-admin" && j2.status === "OPEN";
+    })());
+  check("remove: admin removes a COMPLETED post (any non-held status) → CLOSED",
+    (() => {
+      const s3 = emptyStoreData();
+      s3.users.push(owner, other, admin, talent);
+      const c3 = createJobPostInStore(s3, owner, gigInput({ title: "Done long ago" }));
+      const j3 = c3.ok ? c3.job : (null as unknown as JobPost);
+      j3.status = "COMPLETED";
+      const r = adminRemoveJobPostInStore(s3, j3, admin);
+      return r.ok && j3.status === "CLOSED";
+    })());
+  check("remove: HELD escrow blocks admin remove (escrow-held), post stays OPEN",
+    (() => {
+      const s4 = emptyStoreData();
+      s4.users.push(owner, other, admin, talent);
+      const c4 = createJobPostInStore(s4, owner, gigInput({
+        title: "Held gig", category: "moving", riskLevelChoice: "SIMPLE",
+        budgetMinDollars: 110, budgetMaxDollars: 110,
+      }));
+      const j4 = c4.ok ? c4.job : (null as unknown as JobPost);
+      const t4 = takeGigInStore(s4, j4, talent);
+      if (!t4.ok) return false;
+      s4.paymentMilestones.find((m) => m.jobId === j4.id && m.seq === 1)!.status = "HELD";
+      const r = adminRemoveJobPostInStore(s4, j4, admin);
+      return !r.ok && r.error === "escrow-held" && j4.status === "ACCEPTED";
+    })());
+  const extCreated = createExternalListingInStore(adminStore, admin, {
+    company: "Acme Corp", title: "Senior React Developer", category: "software-developer",
+    description: "Own the frontend.", locationLabel: "Austin, TX",
+    salaryMinDollars: 90000, salaryMaxDollars: 130000,
+    externalApplyUrl: "https://careers.acme.example/jobs/123",
+    source: "Company careers page", employmentType: "FULL_TIME", workMode: "REMOTE",
+    minExperienceYears: null, skills: "React, TypeScript",
+  });
+  check("remove: admin removes an external listing → CLOSED (and it was OPEN + external before)",
+    extCreated.ok && extCreated.job.isExternal && extCreated.job.status === "OPEN" &&
+      adminRemoveJobPostInStore(adminStore, extCreated.job, admin).ok &&
+      extCreated.job.status === "CLOSED",
+    extCreated.ok ? "" : extCreated.error);
+  check("remove: a removed external listing leaves Tech browse",
+    !searchJobsInVertical(adminStore, "tech", { scope: "usa" }).some((j) => j.id === extCreated.job.id));
+
+  // ── (d) Wiring — actions, audit, UI ───────────────────────────────────────
+  check("remove (source): admin action writes an audit entry (REMOVE_JOB) on removal",
+    src("../app/actions.ts").includes('audit(admin, "REMOVE_JOB", "JOB_POST"') &&
+      src("../app/actions.ts").includes("adminRemoveJobAction"));
+  check("close (source): close + reopen actions exist and redirect with closed/reopened confirmation",
+    src("../app/actions.ts").includes("closeJobAction") &&
+      src("../app/actions.ts").includes("reopenJobAction") &&
+      src("../app/actions.ts").includes("?closed=1") &&
+      src("../app/actions.ts").includes("?reopened=1"));
+  check("close (source): owner job page shows Close post (confirm-gated) + Reopen post",
+    src("../app/dashboard/customer/jobs/[id]/page.tsx").includes("Close post") &&
+      src("../app/dashboard/customer/jobs/[id]/page.tsx").includes("Reopen post") &&
+      src("../app/dashboard/customer/jobs/[id]/page.tsx").includes("ConfirmSubmit"));
+  check("remove (source): admin jobs table has a Remove button per row",
+    src("../app/admin/jobs/page.tsx").includes("adminRemoveJobAction") &&
+      src("../app/admin/jobs/page.tsx").includes("Remove"));
+  check("close (source): ConfirmSubmit gates submit behind a native confirm()",
+    src("../components/ConfirmSubmit.tsx").includes("window.confirm") &&
+      src("../components/ConfirmSubmit.tsx").includes('"use client"'));
+  check("close (source): no hard delete of job posts anywhere in the app",
+    !/deleteJob|removeJobPost|jobPosts\.splice|deleteMany\(\{\s*where:\s*\{\s*id:.*job/s.test(
+      src("../app/actions.ts") + src("../lib/close-controls.ts") + src("../lib/store.ts")));
 }
 
 void main();
