@@ -33,8 +33,9 @@ export default async function HomePage() {
           </h1>
           <p className="mt-4 max-w-2xl text-lg text-white/85">
             Hire a verified local pro, bring in a freelancer for a project, or find your next
-            tech role — every payment runs through milestone escrow, released only when the
-            work is confirmed done.
+            tech role — Local gigs and freelance contracts run through milestone escrow,
+            released only when the work is confirmed done. Tech jobs are hires: salary is
+            agreed with the employer and paid off-platform.
           </p>
           <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2 text-sm text-white/80">
             <span className="inline-flex items-center gap-1.5"><Icon name="shield" className="h-4 w-4" /> Escrow held until you confirm</span>
@@ -74,12 +75,15 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* How escrow works */}
+      {/* How escrow works — Local Services + Freelance only. Tech jobs are
+          hires: there is no escrow on a salary. */}
       <section className="card p-6 md:p-8">
-        <h2 className="text-2xl font-extrabold tracking-tight text-slate-900">How escrow works</h2>
+        <h2 className="text-2xl font-extrabold tracking-tight text-slate-900">How escrow works — Local + Freelance</h2>
         <p className="mt-1 text-slate-500">
-          Every job runs on milestones: a {config.milestoneDepositPct}% deposit to start, then the balance on
+          Every Local gig and Freelance contract runs on milestones: a {config.milestoneDepositPct}% deposit to start, then the balance on
           completion. Funds are held safely in between — never paid straight to the pro upfront.
+          Tech jobs work differently: accepting an application hires the person, and salary is
+          agreed directly, off-platform.
         </p>
         <ol className="mt-6 grid gap-6 md:grid-cols-3">
           <li>
@@ -164,7 +168,7 @@ export default async function HomePage() {
       <section className="rounded-3xl bg-trust px-6 py-10 text-center text-white md:px-10">
         <h2 className="text-2xl font-extrabold tracking-tight md:text-3xl">Got a job that needs doing?</h2>
         <p className="mx-auto mt-2 max-w-xl text-white/85">
-          Post it in a few minutes and get bids from local pros — you only pay when the work is confirmed done.
+          Post it in a few minutes and get bids from local pros — on gigs and contracts, you only pay when the work is confirmed done.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-3">
           <Link href="/register/customer" className="btn-action">Post a job</Link>

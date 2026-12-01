@@ -44,6 +44,9 @@ enum JobStatus {
   COMPLETED
   DISPUTED
   CANCELLED
+  // Phase F: a JOB post whose application was accepted — a hire, not an
+  // escrowed engagement (no bid, no milestones, no pay page).
+  HIRED
 }
 
 // Phase B: what kind of post this is (see lib/types.ts JobType).
@@ -322,6 +325,25 @@ model JobPost {
   contractRateAmountCents Int?      @map("contract_rate_amount_cents")
   contractStartDate       DateTime? @map("contract_start_date") @db.Date
   contractRenewal         Boolean   @default(false) @map("contract_renewal")
+  // Phase F — hire record (JOB posts only): who was hired, when. The
+  // salary range is budget_min/max_cents (annual, for JOB posts). No new
+  // table — Application + JobPost status, per the Phase F brief.
+  hiredTalentId       String?   @map("hired_talent_id") @db.Uuid
+  hiredAt             DateTime? @map("hired_at") @db.Timestamptz(6)
+  // Phase F — external Tech listings (curated vacancies on other
+  // companies' sites): Apply redirects to the company's opening; never
+  // escrowed, never applied to in-app, never any milestones.
+  isExternal          Boolean   @default(false) @map("is_external")
+  externalApplyUrl    String?   @map("external_apply_url")
+  externalCompany     String?   @map("external_company")
+  externalSource      String?   @map("external_source")
+  // Phase F — JOB-post fields. employmentType / workMode / minExperience /
+  // skills are meaningful only when type = 'JOB'; all other posts carry
+  // null / empty here.
+  employmentType      String?   @map("employment_type")
+  workMode            String?   @map("work_mode")
+  minExperienceYears  Int?      @map("min_experience_years")
+  skillsArray         String[]  @default([]) @map("skills_array")
   preferredDate    DateTime? @map("preferred_date") @db.Date
   matchedProLimit  Int       @default(5) @map("matched_pro_limit")
   completionCodeHash String? @map("completion_code_hash")

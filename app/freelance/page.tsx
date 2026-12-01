@@ -7,9 +7,9 @@ import { money } from "@/lib/utils";
 import PillSearch from "@/components/PillSearch";
 import { Empty, Icon, JobTypeBadge } from "@/components/ui";
 
-// Phase E Freelance landing — early-access intake engine. Hero CTAs wire to
-// the existing talent registration ("Founding Freelancer") and the existing
-// job-post form with type CONTRACT preselected ("Post a Project Brief").
+// Phase F Freelance landing — early-access intake engine. Hero CTAs wire to
+// the existing talent registration ("Founding Freelancer") and the new
+// Freelance brief form ("Post a Project Brief").
 export const metadata: Metadata = {
   title: `Freelance contracts in ${config.metro} — join as a founding freelancer`,
   description: "Multi-week freelance contracts in Gainesville and beyond — design, product, project and ops work, paid through milestone escrow.",
@@ -42,7 +42,7 @@ export default async function FreelanceLandingPage() {
             <Link href="/register/talent?source=freelance-founding" className="btn-action">
               Join as a Founding Freelancer
             </Link>
-            <Link href="/dashboard/customer/jobs/new?type=CONTRACT" className="btn-ghost !border-white/40 !bg-white/10 !text-white hover:!border-white">
+            <Link href="/dashboard/customer/jobs/new/freelance" className="btn-ghost !border-white/40 !bg-white/10 !text-white hover:!border-white">
               Post a Project Brief
             </Link>
           </div>
@@ -135,7 +135,7 @@ export default async function FreelanceLandingPage() {
           pros and talent are alerted the moment it goes live.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-3">
-          <Link href="/dashboard/customer/jobs/new?type=CONTRACT" className="btn-trust">Post a Project Brief</Link>
+          <Link href="/dashboard/customer/jobs/new/freelance" className="btn-trust">Post a Project Brief</Link>
           <Link href="/register/talent?source=freelance-founding" className="btn-ghost">Join as a Founding Freelancer</Link>
         </div>
       </section>

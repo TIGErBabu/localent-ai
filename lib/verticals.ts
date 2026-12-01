@@ -5,9 +5,12 @@
 // synthetic stores, and the pages can exercise them against the live store.
 //
 // The three verticals:
-//  • local — Local Services (Thumbtack-style): GIG posts, directory, packages.
-//  • freelance — Freelance (Upwork-style): CONTRACT posts, founding freelancers.
-//  • tech — Tech Jobs (LinkedIn-style): JOB posts, talent search, resumes.
+//  • local — Local Services: GIG posts, directory, packages.
+//  • freelance — Freelance: CONTRACT posts, founding freelancers.
+//  • tech — Tech Jobs: JOB posts, talent search, resumes.
+// (Phase F: the gateway cards use Localent's own words for each room —
+// no competitor names anywhere on the public site. The comparison
+// framing stays in the boss pitch / one-pager, not on the site.)
 //
 // Isolation rule: a search, dropdown or featured list scoped to one vertical
 // NEVER returns another vertical's rows. Enforced by type (GIG/CONTRACT/JOB)
@@ -19,8 +22,9 @@
 // PaymentIntents make deletion unsafe).
 
 import { categoryLabel, config, liveCategoriesForVertical, TEST_ACCOUNT_EMAILS, TEST_ACCOUNT_IDS, verticalForCategory, type Category, type Vertical } from "./config";
+import { isLocalIndividual, LOCAL_INDIVIDUAL_CATEGORIES } from "./phase-f";
 import { matchesScope, normalizeSearchText, type SearchScope } from "./utils";
-import type { JobPost, JobType, StoreData, TalentProfile, User } from "./types";
+import type { CompanyProfile, DirectoryListing, JobPost, JobType, StoreData, TalentProfile, User } from "./types";
 
 export type { Vertical };
 
@@ -52,7 +56,7 @@ export const VERTICALS: VerticalMeta[] = [
     label: "Local Services",
     shortLabel: "Local",
     route: "/local",
-    audience: "Homeowners · Thumbtack-style",
+    audience: "Homeowners · Verified pros, escrow-protected",
     blurb: "Verified local pros for your home — plumbing, electrical, handyman, moving and cleaning — with milestone escrow on every job.",
     searchPlaceholder: "What do you need done? e.g. leaking sink",
     searchCta: "Find a pro",
@@ -66,7 +70,7 @@ export const VERTICALS: VerticalMeta[] = [
     label: "Freelance",
     shortLabel: "Freelance",
     route: "/freelance",
-    audience: "Clients + freelancers · Upwork-style",
+    audience: "Clients + freelancers · Real contracts, paid through escrow",
     blurb: "Contract work with people you can actually reach — multi-week projects, fixed prices, and the same escrow protection as every Localent job.",
     searchPlaceholder: "What project do you need? e.g. redesign our booking flow",
     searchCta: "Find freelancers",
@@ -80,8 +84,8 @@ export const VERTICALS: VerticalMeta[] = [
     label: "Tech Jobs",
     shortLabel: "Tech",
     route: "/tech",
-    audience: "Candidates + recruiters · LinkedIn-style",
-    blurb: "Tech roles in Gainesville and beyond — software, data, AI and engineering — with resumes on file and employers searching by skill.",
+    audience: "Candidates + recruiters · Resumes matched first",
+    blurb: "Tech roles in Gainesville and beyond — software, data, AI and engineering — with resumes on file and employers searching by skill. Hires are agreed directly; there is no escrow on a salary.",
     searchPlaceholder: "Role or skill? e.g. React developer",
     searchCta: "Find jobs",
     searchAction: "/jobs",
@@ -348,7 +352,9 @@ export function searchJobsInVertical(
   const category = (opts.category ?? "").trim();
   const allowedTypes = new Set(VERTICAL_JOB_TYPES[vertical]);
   const needle = stemText(opts.q ?? "");
-  const scope = opts.scope ?? "gainesville";
+  // Phase F: Tech search defaults to All of USA (direct posts + external
+  // listings are nationwide); Local and Freelance stay Gainesville-first.
+  const scope = opts.scope ?? (vertical === "tech" ? "usa" : "gainesville");
   const results = visibleJobs(store, opts.viewer ?? null).filter((j) => {
     if (j.status !== "OPEN") return false;
     if (!allowedTypes.has(j.type)) return false;
@@ -372,6 +378,67 @@ export function talentProfileMatchesVertical(p: TalentProfile, vertical: Vertica
   return known.includes(vertical);
 }
 
+// ─── Phase F: the directory IS the Local browse ─────────────────────────────
+// Local category views merge three kinds of supply into one list, in
+// this order: signed-up pros (verified badge, rating order), local
+// talent individuals (person profile, available first), then directory
+// businesses. A directory listing is NOT a verified pro — it carries the
+// badge below and no escrow claim; escrow starts only after the business
+// claims the listing and completes verification. /directory stays the
+// full directory list; this merge is for the Local browse views.
+export const DIRECTORY_BADGE = "Directory listing — not yet on Localent";
+export const DIRECTORY_NO_ESCROW_NOTE =
+  "Not a verified Localent pro yet — escrow starts only after this business claims the listing and completes verification.";
+
+export type LocalBrowseEntry =
+  | { kind: "pro"; profile: CompanyProfile; rating: { avg: number; count: number } }
+  | { kind: "talent"; profile: TalentProfile; user: User | undefined }
+  | { kind: "directory"; listing: DirectoryListing };
+
+export function localBrowseEntries(
+  store: StoreData,
+  viewer: User | null | undefined,
+  category?: string,
+): LocalBrowseEntry[] {
+  const cat = (category ?? "").trim();
+  const pros = visibleCompanyProfiles(store, viewer)
+    .filter((p) => !cat || p.skillsArray.includes(cat))
+    .map((profile) => ({ kind: "pro" as const, profile, rating: publicProRating(store, profile.userId) }))
+    .sort((a, b) => b.rating.avg - a.rating.avg || b.rating.count - a.rating.count);
+  const talent: LocalBrowseEntry[] = visibleTalentProfiles(store, viewer)
+    .filter((p) => isLocalIndividual(p))
+    .filter((p) => !cat || p.categories.includes(cat))
+    .filter((p) => !cat || LOCAL_INDIVIDUAL_CATEGORIES.includes(cat))
+    .map((profile) => ({
+      kind: "talent" as const,
+      profile,
+      user: store.users.find((u) => u.id === profile.userId),
+    }))
+    .sort((a, b) =>
+      (a.profile.availability === "AVAILABLE" ? 0 : 1) - (b.profile.availability === "AVAILABLE" ? 0 : 1) ||
+      b.profile.yearsExperience - a.profile.yearsExperience,
+    );
+  const directory: LocalBrowseEntry[] = visibleDirectoryListings(store, viewer)
+    .filter((l) => !cat || l.category === cat)
+    .map((listing) => ({ kind: "directory" as const, listing }))
+    .sort((a, b) => a.listing.businessName.localeCompare(b.listing.businessName));
+  return [...pros, ...talent, ...directory];
+}
+
+/** Merged Local provider count for gateway/landing stats: signed-up pros
+ * + local-talent individuals + directory businesses. A directory listing
+ * claimed by someone who is already a signed-up pro counts once (the
+ * pro), not twice. This is the number that stops Local looking empty. */
+export function mergedLocalProviderCount(store: StoreData, viewer: User | null | undefined): number {
+  const pros = visibleCompanyProfiles(store, viewer);
+  const proUserIds = new Set(pros.map((p) => p.userId));
+  const talent = visibleTalentProfiles(store, viewer).filter((p) => isLocalIndividual(p));
+  const directory = visibleDirectoryListings(store, viewer).filter(
+    (l) => !l.claimedByUserId || !proUserIds.has(l.claimedByUserId),
+  );
+  return pros.length + talent.length + directory.length;
+}
+
 // ─── Gateway / landing counts (gated) ────────────────────────────────────────
 
 export interface VerticalCounts {
@@ -383,7 +450,6 @@ export interface VerticalCounts {
 
 export function verticalCounts(store: StoreData, viewer: User | null | undefined): Record<Vertical, VerticalCounts> {
   const jobs = visibleJobs(store, viewer);
-  const pros = visibleCompanyProfiles(store, viewer);
   const talent = visibleTalentProfiles(store, viewer);
   const packages = visiblePackages(store, viewer);
   const countJobs = (v: Vertical) =>
@@ -391,7 +457,9 @@ export function verticalCounts(store: StoreData, viewer: User | null | undefined
   return {
     local: {
       openPosts: countJobs("local"),
-      pros: pros.length,
+      // Phase F: the merged set — signed-up pros + local-talent
+      // individuals + directory businesses (see mergedLocalProviderCount).
+      pros: mergedLocalProviderCount(store, viewer),
       talent: talent.filter((p) => talentProfileMatchesVertical(p, "local")).length,
       packages: packages.filter((p) => p.active).length,
     },

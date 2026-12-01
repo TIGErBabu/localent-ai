@@ -10,12 +10,15 @@
 // Invariants (all enforced here, not just in the forms):
 //  • Applications are talent-only, one per job+talent, only on OPEN
 //    JOB/CONTRACT posts. GIG posts take pro bids, never applications.
-//  • Accepting an application creates a real ACCEPTED Bid for the talent
-//    (server-side split from the proposed amount — or the budget midpoint
-//    when the application named no price, so the number is always inside
-//    the posted budget) and the SAME 30/70 milestones acceptBid creates.
-//    No new money logic anywhere: escrow, completion code, reviews,
-//    dispute freeze all run off the Bid afterwards.
+//    External listings never take applications (Phase F).
+//  • Accepting a CONTRACT application creates a real ACCEPTED Bid for the
+//    talent (server-side split from the proposed amount — or the budget
+//    midpoint when the application named no price, so the number is
+//    always inside the posted budget) and the SAME 30/70 milestones
+//    acceptBid creates. Accepting a JOB application records a HIRE
+//    instead (Phase F): no bid, no milestones, no escrow. No new money
+//    logic anywhere: escrow, completion code, reviews, dispute freeze
+//    all run off the Bid afterwards.
 //  • Package booking creates a GIG JobPost at exactly the package price
 //    plus an auto-ACCEPTED Bid from the package owner at that price, with
 //    the same split and milestones. Booking an inactive package, or a
@@ -24,9 +27,11 @@
 //    SERVICE_PACKAGE_CATEGORIES): simple, predictable jobs only.
 
 import { config, defaultRiskLevelForCategory, isPackageCategory } from "./config";
+import { acceptJobApplicationInStore } from "./phase-f";
 import type {
   Application,
   Bid,
+  Hire,
   JobPost,
   JobType,
   RiskLevel,
@@ -47,9 +52,10 @@ export function parseJobType(raw: string | undefined | null): JobType {
   return (JOB_TYPES as string[]).includes(raw ?? "") ? (raw as JobType) : "GIG";
 }
 
-/** Which post types a role answers: talent applies, pros bid. */
+/** Which post types a role answers: talent applies, pros bid. External
+ * listings never take applications — Apply redirects to the company site. */
 export function canApplyToJob(job: JobPost): boolean {
-  return job.status === "OPEN" && (job.type === "JOB" || job.type === "CONTRACT");
+  return job.status === "OPEN" && !job.isExternal && (job.type === "JOB" || job.type === "CONTRACT");
 }
 export function canBidOnJob(job: JobPost): boolean {
   return job.status === "OPEN" && (job.type === "GIG" || job.type === "CONTRACT");
@@ -118,7 +124,14 @@ export function submitApplicationInStore(
   input: { coverNote: string; proposedAmountCents: number | null },
 ): { ok: true; application: Application } | { ok: false; error: string } {
   if (talent.role !== "TALENT") return { ok: false, error: "only talent accounts can apply" };
-  if (!canApplyToJob(job)) return { ok: false, error: "this post does not take applications" };
+  if (!canApplyToJob(job)) {
+    return {
+      ok: false,
+      error: job.isExternal
+        ? "this is an external listing — apply on the company site"
+        : "this post does not take applications",
+    };
+  }
   if (!input.coverNote.trim()) return { ok: false, error: "a cover note is required" };
   if (input.proposedAmountCents !== null && input.proposedAmountCents <= 0) {
     return { ok: false, error: "proposed amount must be positive" };
@@ -147,19 +160,40 @@ export function setApplicationStatusInStore(
   return { ok: true };
 }
 
-/** Employer accepts an application: a real ACCEPTED Bid is created for the
- * talent (proposed amount, or the budget midpoint when none was named),
- * every other application is DECLINED, and the job moves to ACCEPTED with
- * 30/70 milestones — exactly the bid-accept flow. Returns the bid so the
- * caller can notify the talent. */
+// ─── Accepting an application ──────────────────────────────────────────────
+// The result is discriminated by kind: a CONTRACT accept is the escrow
+// path (ACCEPTED Bid + 30/70 milestones, as before); a JOB accept is a
+// HIRE (Phase F — lib/phase-f.ts: application ACCEPTED + job HIRED, no
+// bid, no milestones, no escrow, no pay page). Callers branch on `kind`;
+// there is no `bid` on a hire and no `hire` on an escrow accept.
+export type AcceptApplicationResult =
+  | { ok: true; kind: "ACCEPTED"; bid: Bid; totalAmountCents: number }
+  | { ok: true; kind: "HIRED"; hire: Hire }
+  | { ok: false; error: string };
+
+/** Employer accepts an application. CONTRACT: a real ACCEPTED Bid is
+ * created for the talent (proposed amount, or the budget midpoint when
+ * none was named), every other application is DECLINED, and the job
+ * moves to ACCEPTED with 30/70 milestones — exactly the bid-accept flow.
+ * JOB: a hire is recorded instead (no bid, no milestones — Phase F).
+ * Returns the bid (CONTRACT) or the hire (JOB) so the caller can notify
+ * the talent and redirect to the right page (pay page vs job page). */
 export function acceptApplicationInStore(
   store: StoreData,
   job: JobPost,
   application: Application,
-): { ok: true; bid: Bid; totalAmountCents: number } | { ok: false; error: string } {
+): AcceptApplicationResult {
   if (job.status !== "OPEN") return { ok: false, error: "this post is no longer open" };
   if (application.status !== "PENDING" && application.status !== "SHORTLISTED") {
     return { ok: false, error: "only a pending or shortlisted application can be accepted" };
+  }
+  if (job.type === "JOB") {
+    // Phase F: a hire, not an escrowed engagement. The hire helper
+    // re-checks the guards above (type / external / status) — the
+    // double-check keeps the two entry points identical.
+    const hired = acceptJobApplicationInStore(store, job, application);
+    if (!hired.ok) return hired;
+    return { ok: true, kind: "HIRED", hire: hired.hire };
   }
   const totalAmountCents =
     application.proposedAmountCents ?? Math.round((job.budgetMinCents + job.budgetMaxCents) / 2);
@@ -168,7 +202,7 @@ export function acceptApplicationInStore(
   for (const a of store.applications.filter((x) => x.jobId === job.id)) {
     a.status = a.id === application.id ? "ACCEPTED" : "DECLINED";
   }
-  return { ok: true, bid, totalAmountCents };
+  return { ok: true, kind: "ACCEPTED", bid, totalAmountCents };
 }
 
 // ─── Service packages ────────────────────────────────────────────────────────
@@ -233,8 +267,12 @@ export function bookPackageInStore(
     // already the worker), so the risk level is inert here — still set it
     // from the category so the row is honest.
     riskLevel: defaultRiskLevelForCategory(pkg.category),
-    // Package bookings are always GIG posts — no contract terms.
+    // Package bookings are always GIG posts — no contract terms, no
+    // hire, no external listing, no JOB fields.
     contractTerms: null,
+    hiredTalentId: null, hiredAt: null,
+    isExternal: false, externalApplyUrl: null, externalCompany: null, externalSource: null,
+    employmentType: null, workMode: null, minExperienceYears: null, skillsArray: [],
     preferredDate: input.preferredDate, matchedProLimit: config.matchedProLimit,
     completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: nowIso(),
   };

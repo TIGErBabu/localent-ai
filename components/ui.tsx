@@ -218,6 +218,9 @@ const STATUS_STYLES: Record<JobStatus, string> = {
   COMPLETED: "bg-trust-soft text-trust",
   DISPUTED: "bg-red-100 text-red-800",
   CANCELLED: "bg-slate-200 text-slate-600",
+  // Phase F: a JOB post whose application was accepted — a hire, not an
+  // escrowed engagement. No pay page, no milestones.
+  HIRED: "bg-emerald-100 text-emerald-800",
 };
 export function StatusPill({ status }: { status: JobStatus }) {
   return <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${STATUS_STYLES[status]}`}>{status.replace(/_/g, " ")}</span>;

@@ -4,6 +4,7 @@ import { requireRole } from "@/lib/session";
 import { db, findJob, acceptedBid, bidsForJob, milestonesForJob, appointmentForJob, privateDetails, proName, milestone1Funded, applicationsForJob, findUser, talentProfileByUserId, proRating, completionCodeFromNotifications, contractForJobId, invitationsForJob } from "@/lib/store";
 import { money, fmtDate, fmtDateTime } from "@/lib/utils";
 import { config } from "@/lib/config";
+import { hireForJob } from "@/lib/phase-f";
 import { RATE_TYPE_LABELS } from "@/lib/types";
 import { StatusPill, TierBadge, JobTypeBadge, RiskBadge, Stars, ContractBox } from "@/components/ui";
 import { CustomerNav } from "@/components/DashNav";
@@ -36,6 +37,9 @@ export default async function CustomerJobPage({ params, searchParams }: { params
   // invites the employer sent on this post.
   const contract = contractForJobId(job.id);
   const pendingInvites = invitationsForJob(job.id).filter((i) => i.status === "PENDING");
+  // Phase F: a JOB post is a hire, not escrowed work.
+  const hire = hireForJob(db(), job);
+  const hiredTalent = hire ? findUser(hire.talentId) : undefined;
   const invitedTalentIds = new Set(
     db().talentInvitations.filter((i) => i.jobId === job.id && i.status === "ACCEPTED").map((i) => i.talentId),
   );
@@ -58,12 +62,25 @@ export default async function CustomerJobPage({ params, searchParams }: { params
       <div className="mt-4 flex flex-wrap gap-2">
         {job.status === "OPEN" && bids.length > 0 && <Link href={`/dashboard/customer/jobs/${job.id}/bids`} className="btn-action">Compare {bids.filter((b) => b.status === "PENDING").length} bid(s)</Link>}
         {job.status === "OPEN" && apps.length > 0 && <Link href={`/jobs/${job.id}#applications`} className="btn-action">Review {apps.filter((a) => a.status === "PENDING").length} application(s)</Link>}
-        {milestones.some((m) => m.status === "UNFUNDED") && job.status !== "CANCELLED" && <Link href={`/dashboard/customer/jobs/${job.id}/pay`} className="btn-action">Fund escrow milestone</Link>}
+        {job.type !== "JOB" && milestones.some((m) => m.status === "UNFUNDED") && job.status !== "CANCELLED" && <Link href={`/dashboard/customer/jobs/${job.id}/pay`} className="btn-action">Fund escrow milestone</Link>}
         <Link href={`/dashboard/customer/jobs/${job.id}/schedule`} className="btn-ghost">Scheduling</Link>
         {job.status === "COMPLETED" && <Link href={`/dashboard/customer/jobs/${job.id}/review`} className="btn-trust">Leave a verified review</Link>}
       </div>
 
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
+        {job.type === "JOB" ? (
+          <section className="card p-5">
+            <h3 className="font-bold text-slate-900">Hire</h3>
+            {hire && hiredTalent ? (
+              <div className="mt-2 text-sm text-slate-600">
+                <p><span className="font-semibold text-slate-800">{hiredTalent.name}</span> was hired on {fmtDate(hire.hiredAt)}.</p>
+                <p className="mt-1">Salary range: <span className="font-semibold text-slate-800">{money(hire.salaryMinCents)}–{money(hire.salaryMaxCents)} / year</span> — agreed directly with them and paid off-platform. There is no escrow and no pay page on a hire.</p>
+              </div>
+            ) : (
+              <p className="mt-2 text-sm text-slate-500">This is a hire, not escrowed work. Accept an application below and the person is hired — salary is agreed with them directly and paid off-platform. No bid, no milestones, no pay page.</p>
+            )}
+          </section>
+        ) : (
         <section className="card p-5">
           <h3 className="font-bold text-slate-900">Escrow &amp; milestones</h3>
           {milestones.length === 0 && <p className="mt-2 text-sm text-slate-500">No escrow yet — accept a bid and milestones are created automatically (30% deposit, then balance).</p>}
@@ -100,6 +117,7 @@ export default async function CustomerJobPage({ params, searchParams }: { params
             </form>
           )}
         </section>
+        )}
 
         <div className="space-y-4">
           {apps.length > 0 && (
@@ -116,7 +134,7 @@ export default async function CustomerJobPage({ params, searchParams }: { params
                       </p>
                       <p className="mt-0.5 line-clamp-2 text-slate-600">“{a.coverNote}”</p>
                       <p className="mt-1 text-slate-500">
-                        {a.proposedAmountCents !== null ? `${money(a.proposedAmountCents)} proposed · ` : "Pay to discuss · "}
+                        {a.proposedAmountCents !== null ? `${money(a.proposedAmountCents)}${job.type === "JOB" ? " / year expected · " : " proposed · "}` : job.type === "JOB" ? "Salary to discuss · " : "Pay to discuss · "}
                         {profile?.resumeFileName ? `Resume: ${profile.resumeFileName}` : "No resume on file"}
                       </p>
                     </li>

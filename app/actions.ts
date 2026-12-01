@@ -11,6 +11,7 @@ import { adapter, db, findJob, findUserByEmail, acceptedBid, milestonesForJob, n
 import { acceptApplicationInStore, acceptBidInStore, bookPackageInStore, canBidOnJob, createPackageInStore, parseJobType, setApplicationStatusInStore, submitApplicationInStore, validatePackageInput, JOB_TYPE_LABELS } from "@/lib/phase-b";
 import { takeGigInStore, bidGateReason } from "@/lib/phase-c";
 import { completeContractForJob, endContractInStore, maybeCreateContract, parseAvailability, parseContractTerms, respondInvitationInStore, sendInvitationInStore, terminateContractForJob } from "@/lib/phase-d";
+import { createExternalListingInStore, createJobPostInStore, parseTalentIntake, resolveRoleCategory } from "@/lib/phase-f";
 import { canChat, isJobCustomer, isJobPro } from "@/lib/policy";
 import { computeSplit, maskContacts, milestoneShare, money, nowIso, roundCoord, slugify, uid, GAINESVILLE_CENTER } from "@/lib/utils";
 import { deleteResumeFile, uploadEvidence, uploadResume, validateEvidenceFile, validateResumeFile } from "@/lib/storage";
@@ -114,8 +115,19 @@ export async function registerTalentAction(fd: FormData) {
   if (s(fd, "password").length < 8) redirect(`/register/talent?error=weak${sourceSuffix}`);
   const user: User = { id: uid("u-talent"), email, passwordHash: hashPassword(s(fd, "password")), role: "TALENT", name: s(fd, "name"), phoneNumber: s(fd, "phone") || null, phoneVerified: false, createdAt: nowIso() };
   db().users.push(user);
-  const categories = mergeTalentCategories(fd.getAll("categories").map(String), s(fd, "customCategories"));
-  const skills = s(fd, "skills").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 20);
+  // Phase F: type your roles, don't tick boxes — "What do you do?"
+  // (primary role) + "Roles you're looking into" (up to 4, typeahead) +
+  // free-text skills land in the existing categories + skills arrays.
+  // Legacy checkbox / custom-role fields still parse if sent.
+  const intake = parseTalentIntake({
+    primaryRole: s(fd, "primaryRole"),
+    lookingInto: s(fd, "lookingInto"),
+    checkedCategories: fd.getAll("categories").map(String),
+    customCategories: s(fd, "customCategories"),
+    skills: s(fd, "skills"),
+  });
+  const categories = intake.categories;
+  const skills = intake.skills;
   db().talentProfiles.push({
     id: uid("tp"), userId: user.id, headline: s(fd, "headline") || null, bio: s(fd, "bio") || null,
     skillsArray: skills, categories: categories.length ? categories : ["software-developer"],
@@ -138,9 +150,17 @@ export async function updateTalentProfileAction(fd: FormData) {
   if (!p || user.role !== "TALENT") redirect("/dashboard/talent");
   p.headline = s(fd, "headline") || null;
   p.bio = s(fd, "bio") || null;
-  p.skillsArray = s(fd, "skills").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 20);
-  const categories = mergeTalentCategories(fd.getAll("categories").map(String), s(fd, "customCategories"));
-  if (categories.length) p.categories = categories;
+  // Phase F: same typed intake as registration (primary role + up to 4
+  // "looking into" roles + free-text skills) — one parser, both forms.
+  const intake = parseTalentIntake({
+    primaryRole: s(fd, "primaryRole"),
+    lookingInto: s(fd, "lookingInto"),
+    checkedCategories: fd.getAll("categories").map(String),
+    customCategories: s(fd, "customCategories"),
+    skills: s(fd, "skills"),
+  });
+  p.skillsArray = intake.skills;
+  if (intake.categories.length) p.categories = intake.categories;
   p.yearsExperience = Math.max(0, n(fd, "years") || 0);
   // Phase D: talent-set availability — the employer search defaults to
   // AVAILABLE only, so this is the switch that takes a profile in or out
@@ -236,39 +256,74 @@ export async function adminReviewClaimAction(fd: FormData) {
 }
 
 // ─── Jobs & matching ─────────────────────────────────────────────────────────
+// Phase F: three separate posting forms (gig / brief / job) all submit
+// here with a hidden type. The per-type rules (categories, budget vs
+// salary, contract terms only on Freelance) are enforced in
+// createJobPostInStore (lib/phase-f.ts) — this action only maps the form
+// fields, notifies the matched workers, and redirects.
 export async function postJobAction(fd: FormData) {
   const user = await me();
   if (user.role !== "CUSTOMER") redirect("/login");
-  const jobId = uid("job");
   const type = parseJobType(s(fd, "type"));
-  // Phase C: GIG posts carry a risk level. Choice categories (plumbing,
-  // handyman) honour the poster's pick; every other category follows the
-  // category — open categories default SIMPLE, licensed ones LICENSED.
-  const riskLevel = resolveRiskLevelForPost(s(fd, "category"), s(fd, "riskLevel"));
-  // Phase D: CONTRACT posts carry contract terms (all optional — duration,
-  // rate, start, renewal). Any other type carries contractTerms: null.
-  let contractTerms = null;
-  if (type === "CONTRACT") {
-    const parsed = parseContractTerms({
-      durationWeeks: s(fd, "durationWeeks") || null,
-      rateType: s(fd, "rateType") || null,
-      rateAmountDollars: s(fd, "rateAmountDollars") || null,
-      startDate: s(fd, "startDate") || null,
-      renewal: fd.get("renewal") ? "on" : null,
-    });
-    if (!parsed.ok) redirect("/dashboard/customer/jobs/new?error=terms");
-    contractTerms = parsed.terms;
+  // The Tech job form's role field is a typeahead: it posts a role LABEL
+  // ("Software Developer"), not a slug. Resolve it server-side — an
+  // unknown role is rejected, never stored as a free-form category.
+  let category = s(fd, "category");
+  if (type === "JOB") {
+    const resolved = resolveRoleCategory(category, "tech");
+    if (!resolved) redirect("/dashboard/customer/jobs/new/tech?error=invalid");
+    category = resolved;
   }
-  const job = {
-    id: jobId, customerId: user.id, title: s(fd, "title"), category: s(fd, "category"),
-    description: s(fd, "description"), budgetMinCents: Math.round(n(fd, "budgetMin") * 100),
-    budgetMaxCents: Math.round(n(fd, "budgetMax") * 100),
-    locationLat: roundCoord(29.6516 + (Math.random() - 0.5) * 0.04), locationLng: roundCoord(-82.3248 + (Math.random() - 0.5) * 0.04),
-    locationLabel: `${config.metro} (approx.)`, status: "OPEN" as const, type, riskLevel, contractTerms, preferredDate: s(fd, "preferredDate") || null,
-    matchedProLimit: config.matchedProLimit, completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: nowIso(),
+  const numOrNull = (k: string): number | null => {
+    const raw = s(fd, k);
+    if (!raw) return null;
+    const v = Number(raw);
+    return Number.isFinite(v) ? v : null;
   };
-  db().jobPosts.push(job);
-  db().jobPrivateDetails.push({ jobId, streetAddress: s(fd, "streetAddress"), unit: s(fd, "unit") || null, zip: s(fd, "zip"), accessNotes: s(fd, "accessNotes") || null });
+  const created = createJobPostInStore(db(), user, {
+    type,
+    title: s(fd, "title"),
+    category,
+    description: s(fd, "description"),
+    budgetMinDollars: numOrNull("budgetMin"),
+    budgetMaxDollars: numOrNull("budgetMax"),
+    salaryMinDollars: numOrNull("salaryMin"),
+    salaryMaxDollars: numOrNull("salaryMax"),
+    riskLevelChoice: s(fd, "riskLevel") || null,
+    locationLabel: s(fd, "locationLabel") || null,
+    preferredDate: s(fd, "preferredDate") || null,
+    streetAddress: s(fd, "streetAddress"),
+    unit: s(fd, "unit") || null,
+    zip: s(fd, "zip"),
+    accessNotes: s(fd, "accessNotes") || null,
+    contractTermsRaw:
+      type === "CONTRACT"
+        ? {
+            durationWeeks: s(fd, "durationWeeks") || null,
+            rateType: s(fd, "rateType") || null,
+            rateAmountDollars: s(fd, "rateAmountDollars") || null,
+            startDate: s(fd, "startDate") || null,
+            renewal: fd.get("renewal") ? "on" : null,
+          }
+        : null,
+    employmentType: s(fd, "employmentType") || null,
+    workMode: s(fd, "workMode") || null,
+    minExperienceYears: numOrNull("minExperienceYears"),
+    skills: s(fd, "skills"),
+  });
+  if (!created.ok) {
+    // Terms errors return to the brief form with its own message; every
+    // other validation error returns to the form that was submitted.
+    const back =
+      type === "CONTRACT"
+        ? "/dashboard/customer/jobs/new/freelance?error=terms"
+        : type === "JOB"
+          ? "/dashboard/customer/jobs/new/tech?error=invalid"
+          : "/dashboard/customer/jobs/new?error=invalid";
+    redirect(back);
+  }
+  const job = created.job;
+  const jobId = job.id;
   // Blueprint 4.1 steps 2–3: match and alert nearby workers (SMS adapter is env-gated).
   // GIG/CONTRACT posts go to verified pros; JOB/CONTRACT posts go to talent.
   if (type !== "JOB") {
@@ -286,13 +341,46 @@ export async function postJobAction(fd: FormData) {
   // Phase C: SIMPLE gigs are open to anyone, so matched talent are
   // alerted too — they can take the gig in one click. LICENSED gigs
   // stay pro-only (pros were already alerted above).
-  if (type === "GIG" && riskLevel === "SIMPLE") {
+  if (type === "GIG" && job.riskLevel === "SIMPLE") {
     for (const m of matchTalentForJob(job)) {
       notify(m.profile.userId, "NEW_LEAD", `New open gig near ${job.locationLabel}: ${job.title} — anyone can take it`, jobId);
     }
   }
   await persist();
   redirect(`/dashboard/customer/jobs/${jobId}`);
+}
+
+// ─── External Tech listings (Phase F, admin-curated) ─────────────────────────
+// A real vacancy at a real company, added by hand — no scraping, no
+// bought feeds, no invented listings. Apply redirects to the company's
+// own opening; there is never an in-app application, escrow, or pay page.
+export async function postExternalListingAction(fd: FormData) {
+  const admin = await me();
+  if (admin.role !== "ADMIN") redirect("/login");
+  const numOrNull = (k: string): number | null => {
+    const raw = s(fd, k);
+    if (!raw) return null;
+    const v = Number(raw);
+    return Number.isFinite(v) ? v : null;
+  };
+  const created = createExternalListingInStore(db(), admin, {
+    company: s(fd, "company"),
+    title: s(fd, "title"),
+    category: s(fd, "category"),
+    description: s(fd, "description"),
+    locationLabel: s(fd, "locationLabel"),
+    salaryMinDollars: numOrNull("salaryMin"),
+    salaryMaxDollars: numOrNull("salaryMax"),
+    externalApplyUrl: s(fd, "externalApplyUrl"),
+    source: s(fd, "source") || null,
+    employmentType: s(fd, "employmentType") || null,
+    workMode: s(fd, "workMode") || null,
+    minExperienceYears: numOrNull("minExperienceYears"),
+    skills: s(fd, "skills"),
+  });
+  if (!created.ok) redirect(`/admin/jobs?external=${encodeURIComponent(created.error)}`);
+  await persist();
+  redirect(`/jobs/${created.job.id}?v=tech`);
 }
 
 // ─── Bids ────────────────────────────────────────────────────────────────────
@@ -385,6 +473,14 @@ export async function acceptApplicationAction(fd: FormData) {
   if (!app || !job || !isJobCustomer(user, job)) redirect("/dashboard/customer");
   const res = acceptApplicationInStore(db(), job, app);
   if (!res.ok) redirect(`/dashboard/customer/jobs/${job.id}?apps=error`);
+  if (res.kind === "HIRED") {
+    // Phase F: a hire, not an escrowed engagement — no contract, no
+    // milestones, no pay page. Salary is agreed off-platform; the job
+    // page shows who was hired, when, and the salary range.
+    notify(app.talentId, "SYSTEM", `You were hired for “${job.title}”. The employer will reach out about salary and start date — pay is agreed directly, not through Localent escrow.`, job.id);
+    await persist();
+    redirect(`/jobs/${job.id}`);
+  }
   // Phase D: accepting a CONTRACT application creates the Contract.
   const contract = maybeCreateContract(db(), job, res.bid);
   if (contract) notify(app.talentId, "SYSTEM", `Your contract for “${job.title}” is now active. The first period is escrowed 30/70 like any other job.`, job.id);

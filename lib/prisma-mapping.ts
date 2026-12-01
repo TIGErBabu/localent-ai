@@ -56,6 +56,7 @@ import type {
   DirectoryListing,
   Dispute,
   DisputeStatus,
+  EmploymentType,
   EvidenceKind,
   InvitationStatus,
   JobEvidence,
@@ -78,6 +79,7 @@ import type {
   RiskLevel,
   Role,
   ServicePackage,
+  WorkMode,
   StoreData,
   TalentInvitation,
   TalentProfile,
@@ -649,6 +651,19 @@ export function rowToJobPost(r: Row): JobPost {
       }
       return { durationWeeks, rateType, rateAmountCents, startDate, renewal };
     })(),
+    // Phase F: hire record (JOB posts only), external-listing fields,
+    // and JOB-post fields. Pre-Phase-F rows read back as no hire, not
+    // external, no JOB fields (same as the migration backfills).
+    hiredTalentId: strOrNull(r, "hiredTalentId"),
+    hiredAt: dateToIsoOrNull(r.hiredAt),
+    isExternal: bool(r, "isExternal"),
+    externalApplyUrl: strOrNull(r, "externalApplyUrl"),
+    externalCompany: strOrNull(r, "externalCompany"),
+    externalSource: strOrNull(r, "externalSource"),
+    employmentType: strOrNull(r, "employmentType") as EmploymentType | null,
+    workMode: strOrNull(r, "workMode") as WorkMode | null,
+    minExperienceYears: numOrNull(r, "minExperienceYears"),
+    skillsArray: strArray(r, "skillsArray"),
     preferredDate: dateToDateOnlyOrNull(r.preferredDate),
     matchedProLimit: num(r, "matchedProLimit"),
     // Prisma has no plaintext completionCode column — demo-only field.
@@ -1132,6 +1147,17 @@ export function jobPostToPrisma(e: JobPost, mapId: IdMapper): Payload {
     contractRateAmountCents: e.contractTerms?.rateAmountCents ?? null,
     contractStartDate: dateOnlyToDateOrNull(e.contractTerms?.startDate ?? null),
     contractRenewal: e.contractTerms?.renewal ?? false,
+    // Phase F: hire record, external-listing fields, JOB-post fields.
+    hiredTalentId: e.hiredTalentId,
+    hiredAt: isoToDateOrNull(e.hiredAt),
+    isExternal: e.isExternal,
+    externalApplyUrl: e.externalApplyUrl,
+    externalCompany: e.externalCompany,
+    externalSource: e.externalSource,
+    employmentType: e.employmentType,
+    workMode: e.workMode,
+    minExperienceYears: e.minExperienceYears,
+    skillsArray: [...e.skillsArray],
     preferredDate: dateOnlyToDateOrNull(e.preferredDate),
     matchedProLimit: e.matchedProLimit,
     // NOTE: `completionCode` is intentionally stripped — Prisma has no such

@@ -4,8 +4,8 @@ import type { Metadata } from "next";
 import { adapter, db } from "@/lib/store";
 import { getSessionUser } from "@/lib/session";
 import { categoryBySlug, config, verticalForCategory } from "@/lib/config";
-import { publicProRating, visibleCompanyProfiles, VERTICAL_META } from "@/lib/verticals";
-import { Empty, Icon, Stars, TierBadge } from "@/components/ui";
+import { DIRECTORY_BADGE, DIRECTORY_NO_ESCROW_NOTE, localBrowseEntries, publicProRating, visibleCompanyProfiles, VERTICAL_META } from "@/lib/verticals";
+import { AvailabilityBadge, Empty, Icon, Stars, TierBadge } from "@/components/ui";
 
 export async function generateMetadata({
   params,
@@ -38,11 +38,14 @@ export default async function ServiceCategoryPage({
   const store = db();
   const viewer = await getSessionUser();
   const vertical = verticalForCategory(cat.slug) ?? "local";
-  // Phase E: public surface — test-account pros never appear here.
-  const pros = visibleCompanyProfiles(store, viewer)
-    .filter((p) => p.skillsArray.includes(cat.slug))
-    .map((profile) => ({ profile, rating: publicProRating(store, profile.userId) }))
-    .sort((a, b) => b.rating.avg - a.rating.avg || b.rating.count - a.rating.count);
+  // Phase F: the directory IS the Local browse — signed-up pros first
+  // (verified badge, rating order), then local-talent individuals, then
+  // directory businesses (badged "not yet on Localent" + claim CTA).
+  // Test-account pros never appear here (public surface).
+  const entries = localBrowseEntries(store, viewer, cat.slug);
+  const proCount = entries.filter((e) => e.kind === "pro").length;
+  const talentCount = entries.filter((e) => e.kind === "talent").length;
+  const directoryCount = entries.filter((e) => e.kind === "directory").length;
   const isLive = cat.status === "live";
 
   return (
@@ -66,7 +69,21 @@ export default async function ServiceCategoryPage({
         <h2 className="text-xl font-extrabold tracking-tight text-slate-900">
           {cat.label} pros near {config.metro}
         </h2>
-        {pros.length === 0 ? (
+        <p className="mt-1 text-sm text-slate-500">
+          {proCount + talentCount > 0
+            ? `${proCount} signed-up pro${proCount === 1 ? "" : "s"}${talentCount > 0 ? ` · ${talentCount} local talent individual${talentCount === 1 ? "" : "s"}` : ""}${directoryCount > 0 ? ` · ${directoryCount} directory listing${directoryCount === 1 ? "" : "s"}` : ""}`
+            : directoryCount > 0
+              ? `${directoryCount} directory listing${directoryCount === 1 ? "" : "s"} — no signed-up pros yet`
+              : `No ${cat.label.toLowerCase()} providers yet`}
+        </p>
+        {talentCount > 0 && (
+          <p className="mt-2 text-sm text-slate-500">
+            Individuals (nannies, babysitters, gardeners and helpers) are ID-verified for low-risk
+            personal work and hired through open gigs — escrow applies, it is gig work. Licensed
+            trades stay verified-pro-only.
+          </p>
+        )}
+        {entries.length === 0 ? (
           <div className="mt-4">
             <Empty
               title={`No ${cat.label.toLowerCase()} pros yet`}
@@ -79,24 +96,67 @@ export default async function ServiceCategoryPage({
           </div>
         ) : (
           <div className="mt-4 grid gap-4 md:grid-cols-2">
-            {pros.map(({ profile, rating }) => (
-              <Link key={profile.id} href={`/pros/${profile.slug}`} className="card group p-5 transition hover:border-trust">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="font-bold text-slate-900">{profile.businessName}</h3>
-                  <TierBadge tier={profile.verificationTier} />
+            {entries.map((entry) => {
+              if (entry.kind === "pro") {
+                const { profile, rating } = entry;
+                return (
+                  <Link key={`pro-${profile.id}`} href={`/pros/${profile.slug}`} className="card group p-5 transition hover:border-trust">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="font-bold text-slate-900">{profile.businessName}</h3>
+                      <TierBadge tier={profile.verificationTier} />
+                    </div>
+                    <div className="mt-2">
+                      <Stars value={rating.avg} count={rating.count} />
+                    </div>
+                    {profile.bio && <p className="mt-2 line-clamp-2 text-sm text-slate-500">{profile.bio}</p>}
+                    <p className="mt-3 text-sm text-slate-500">
+                      {profile.locationLabel} · Responds in ~{profile.responseTimeHours}h · {profile.yearsInBusiness} yrs in business
+                    </p>
+                    <span className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-trust group-hover:underline">
+                      View storefront <Icon name="arrow" className="h-4 w-4" />
+                    </span>
+                  </Link>
+                );
+              }
+              if (entry.kind === "talent") {
+                const { profile, user } = entry;
+                return (
+                  <Link key={`talent-${profile.id}`} href={`/talent/${profile.id}`} className="card group p-5 transition hover:border-trust">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="font-bold text-slate-900">{user?.name ?? "Local talent"}</h3>
+                      <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">Local talent</span>
+                      <AvailabilityBadge availability={profile.availability} />
+                    </div>
+                    {profile.headline && <p className="mt-2 text-sm font-medium text-slate-700">{profile.headline}</p>}
+                    {profile.bio && <p className="mt-2 line-clamp-2 text-sm text-slate-500">{profile.bio}</p>}
+                    <p className="mt-3 text-sm text-slate-500">
+                      {profile.locationLabel} · {profile.yearsExperience} yr{profile.yearsExperience === 1 ? "" : "s"} experience
+                      {profile.skillsArray.length > 0 ? ` · ${profile.skillsArray.slice(0, 3).join(", ")}` : ""}
+                    </p>
+                    <span className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-trust group-hover:underline">
+                      View profile <Icon name="arrow" className="h-4 w-4" />
+                    </span>
+                  </Link>
+                );
+              }
+              const { listing } = entry;
+              return (
+                <div key={`dir-${listing.id}`} className="card p-5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-bold text-slate-900">{listing.businessName}</h3>
+                    <span className="inline-flex rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-600">{DIRECTORY_BADGE}</span>
+                  </div>
+                  <p className="mt-2 text-sm text-slate-500">
+                    {listing.area ?? listing.address ?? listing.city}, {listing.state}
+                    {listing.phone ? ` · ${listing.phone}` : ""}
+                  </p>
+                  <p className="mt-2 text-xs text-slate-500">{DIRECTORY_NO_ESCROW_NOTE}</p>
+                  <Link href="/directory" className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-trust hover:underline">
+                    Own this business? Claim it <Icon name="arrow" className="h-4 w-4" />
+                  </Link>
                 </div>
-                <div className="mt-2">
-                  <Stars value={rating.avg} count={rating.count} />
-                </div>
-                {profile.bio && <p className="mt-2 line-clamp-2 text-sm text-slate-500">{profile.bio}</p>}
-                <p className="mt-3 text-sm text-slate-500">
-                  {profile.locationLabel} · Responds in ~{profile.responseTimeHours}h · {profile.yearsInBusiness} yrs in business
-                </p>
-                <span className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-trust group-hover:underline">
-                  View storefront <Icon name="arrow" className="h-4 w-4" />
-                </span>
-              </Link>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

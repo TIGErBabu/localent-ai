@@ -71,11 +71,17 @@ export const config = {
     { slug: "cleaning", label: "Cleaning", blurb: "Deep cleans, move-out cleans and recurring service.", icon: "spark", vertical: "local", status: "live" },
     // Local Services — intake-only (no live supply; tag pickers only).
     { slug: "carpentry", label: "Carpentry", blurb: "Custom shelving, trim, framing and repairs.", icon: "layers", vertical: "local", status: "intake-only" },
-    { slug: "gardening", label: "Gardening", blurb: "Yard cleanup, irrigation and landscaping help.", icon: "leaf", vertical: "local", status: "intake-only" },
-    { slug: "babysitting", label: "Babysitter", blurb: "Childcare by the hour, evenings and weekends.", icon: "heart", vertical: "local", status: "intake-only" },
-    { slug: "nanny", label: "Nanny", blurb: "Regular childcare for families.", icon: "heart", vertical: "local", status: "intake-only" },
+    // Phase F: nanny / babysitter / gardening / errands are LIVE for
+    // individuals in Local — talent accounts (not companies) are the
+    // supply, and they appear in Local browse as local talent. They were
+    // intake-only until Phase F; the Local gig form's live-only list now
+    // includes them, and their gigs default SIMPLE (open to anyone —
+    // see OPEN_RISK_CATEGORIES) so a talent can take one in one click.
+    { slug: "gardening", label: "Gardening", blurb: "Yard cleanup, irrigation and landscaping help.", icon: "leaf", vertical: "local", status: "live" },
+    { slug: "babysitting", label: "Babysitter", blurb: "Childcare by the hour, evenings and weekends.", icon: "heart", vertical: "local", status: "live" },
+    { slug: "nanny", label: "Nanny", blurb: "Regular childcare for families.", icon: "heart", vertical: "local", status: "live" },
     { slug: "tutoring", label: "Tutor", blurb: "School subjects, test prep and language help.", icon: "book", vertical: "local", status: "intake-only" },
-    { slug: "errands", label: "Errands", blurb: "Pickups, deliveries and day-to-day errands.", icon: "clock", vertical: "local", status: "intake-only" },
+    { slug: "errands", label: "Errands", blurb: "Pickups, deliveries and day-to-day errands.", icon: "clock", vertical: "local", status: "live" },
     // Tech Jobs — live supply today (open JOB post + talent profiles).
     { slug: "software-developer", label: "Software Developer", blurb: "Web, mobile and backend development.", icon: "code", vertical: "tech", status: "live" },
     { slug: "data-analyst", label: "Data Analyst", blurb: "Dashboards, reporting and data analysis.", icon: "chart", vertical: "tech", status: "live" },
@@ -98,8 +104,7 @@ export const config = {
     // Freelance — intake-only for now (early-access intake engine; open
     // CONTRACT posts are listed type-scoped, not category-scoped). Design,
     // product, project and ops roles live here, not in Tech: freelance is
-    // the Upwork-style contract vertical, Tech is the LinkedIn-style
-    // employment vertical.
+    // the contract vertical, Tech is the employment vertical.
     { slug: "ui-ux-designer", label: "UI/UX Designer", blurb: "Interfaces, flows and user research.", icon: "pen", vertical: "freelance", status: "intake-only" },
     { slug: "product-designer", label: "Product Designer", blurb: "End-to-end product and experience design.", icon: "pen", vertical: "freelance", status: "intake-only" },
     { slug: "product-manager", label: "Product Manager", blurb: "Roadmaps, requirements and delivery.", icon: "layers", vertical: "freelance", status: "intake-only" },
@@ -224,7 +229,7 @@ export function talentCategoryOptions(
 //  • Anything else (tech roles, unknown slugs): LICENSED. Openness is
 //    opt-in, never accidental. Enforced server-side in lib/phase-c.ts.
 import type { RiskLevel } from "./types";
-export const OPEN_RISK_CATEGORIES: string[] = ["moving", "gardening", "cleaning", "errands", "chores"];
+export const OPEN_RISK_CATEGORIES: string[] = ["moving", "gardening", "cleaning", "errands", "chores", "nanny", "babysitting"];
 export const LICENSED_RISK_CATEGORIES: string[] = ["electrical", "gas", "hvac", "roofing"];
 export const RISK_CHOICE_CATEGORIES: string[] = ["plumbing", "handyman"];
 export function isRiskChoiceCategory(slug: string): boolean {

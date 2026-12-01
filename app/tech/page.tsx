@@ -7,9 +7,11 @@ import { money } from "@/lib/utils";
 import PillSearch from "@/components/PillSearch";
 import { Empty, Icon, JobTypeBadge } from "@/components/ui";
 
-// Phase E Tech landing — early-access intake engine, not an empty directory.
+// Phase F Tech landing — early-access intake engine, not an empty directory.
 // Hero CTA wires to the existing talent registration + resume upload;
-// recruiter CTA wires to the existing job-post form with type JOB preselected.
+// recruiter CTA wires to the new Tech job form (a hire, not escrowed
+// work). Open jobs include curated external vacancies from real companies
+// across the USA — Apply on those redirects to the company's own opening.
 export const metadata: Metadata = {
   title: `Tech Jobs in ${config.metro} — upload your resume, get matched first`,
   description: "Tech roles in Gainesville and beyond — software, data, AI and engineering. Upload your resume for priority matching, or post a job as an employer.",
@@ -41,7 +43,7 @@ export default async function TechLandingPage() {
             <Link href="/register/talent?source=tech-priority" className="btn-action">
               Upload Resume for Priority Matching
             </Link>
-            <Link href="/dashboard/customer/jobs/new?type=JOB" className="btn-ghost !border-white/40 !bg-white/10 !text-white hover:!border-white">
+            <Link href="/dashboard/customer/jobs/new/tech" className="btn-ghost !border-white/40 !bg-white/10 !text-white hover:!border-white">
               Post a job
             </Link>
           </div>
@@ -58,7 +60,7 @@ export default async function TechLandingPage() {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h2 className="text-2xl font-extrabold tracking-tight text-slate-900">Open tech jobs</h2>
-            <p className="mt-1 text-slate-500">Employment-style posts — talent applies with a resume.</p>
+            <p className="mt-1 text-slate-500">Employment-style posts — talent applies with a resume. External vacancies from real companies across the USA are marked — Apply takes you to the company&apos;s own opening.</p>
           </div>
           <Link href="/jobs?type=JOB" className="inline-flex items-center gap-1 text-sm font-semibold text-trust hover:underline">
             All tech jobs <Icon name="arrow" className="h-4 w-4" />
@@ -81,8 +83,9 @@ export default async function TechLandingPage() {
                 </div>
                 <p className="mt-2 line-clamp-2 text-sm text-slate-500">{j.description}</p>
                 <p className="mt-3 text-sm text-slate-600">
-                  {categoryLabel(j.category)} · {j.locationLabel}
-                  <br />Budget {money(j.budgetMinCents)}{j.budgetMinCents !== j.budgetMaxCents ? `–${money(j.budgetMaxCents)}` : ""} · Talent applies with resume
+                  {j.isExternal && j.externalCompany ? `${j.externalCompany} · ` : ""}{categoryLabel(j.category)} · {j.locationLabel}
+                  <br />Salary {money(j.budgetMinCents)}{j.budgetMinCents !== j.budgetMaxCents ? `–${money(j.budgetMaxCents)}` : ""} / yr
+                  {j.isExternal ? " · External vacancy — Apply on company site" : " · Talent applies with resume"}
                 </p>
                 <span className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-trust group-hover:underline">
                   View job <Icon name="arrow" className="h-4 w-4" />
@@ -119,10 +122,10 @@ export default async function TechLandingPage() {
           </li>
           <li>
             <span className="grid h-10 w-10 place-items-center rounded-full bg-trust font-extrabold text-white">3</span>
-            <h3 className="mt-3 font-bold text-slate-900">Apply, get hired, get paid</h3>
+            <h3 className="mt-3 font-bold text-slate-900">Apply, get hired</h3>
             <p className="mt-1 text-sm text-slate-500">
-              Apply with your resume on file. Hired work runs on the same milestone escrow as every
-              Localent job — pay is protected either way.
+              Apply with your resume on file. When you&apos;re hired, salary is agreed with the
+              employer and paid off-platform — there is no escrow on a hire.
             </p>
           </li>
         </ol>
@@ -133,10 +136,10 @@ export default async function TechLandingPage() {
         <h2 className="text-2xl font-extrabold tracking-tight text-trust md:text-3xl">Hiring tech talent?</h2>
         <p className="mx-auto mt-2 max-w-xl text-slate-600">
           Post a job and matched talent are alerted instantly. Search the talent directory by skill,
-          invite the ones you like, and hire on milestone escrow.
+          invite the ones you like, and hire directly — no escrow on a salary.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-3">
-          <Link href="/dashboard/customer/jobs/new?type=JOB" className="btn-trust">Post a job</Link>
+          <Link href="/dashboard/customer/jobs/new/tech" className="btn-trust">Post a job</Link>
           <Link href="/talent" className="btn-ghost">Search talent by skill</Link>
         </div>
       </section>

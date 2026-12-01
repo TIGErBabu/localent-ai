@@ -9,7 +9,8 @@ import { isTestUserId } from "@/lib/verticals";
 import { categoryLabel } from "@/lib/config";
 import { money, fmtDate, fmtDateTime } from "@/lib/utils";
 import { Empty, ContractBox, JobTypeBadge, RiskBadge, Stars, StatusPill, TierBadge } from "@/components/ui";
-import { RATE_TYPE_LABELS } from "@/lib/types";
+import { EMPLOYMENT_TYPE_LABELS, RATE_TYPE_LABELS, WORK_MODE_LABELS } from "@/lib/types";
+import { hireForJob } from "@/lib/phase-f";
 import Chat from "@/components/Chat";
 import { acceptApplicationAction, declineApplicationAction, shortlistApplicationAction, submitApplicationAction, takeGigAction, checkInAction, addEvidenceAction, requestCompletionAction } from "@/app/actions";
 
@@ -61,6 +62,10 @@ export default async function JobDetailPage({
   // Phase D: the contract (if this post was accepted as a CONTRACT) and
   // which applications came from an employer invite.
   const contract = contractForJobId(job.id);
+  // Phase F: the hire (if this JOB post was accepted) — who, when, and
+  // the salary range from the post. No bid, no milestones, no escrow.
+  const hire = hireForJob(db(), job);
+  const hiredTalentUser = hire ? findUser(hire.talentId) : undefined;
   const invitedTalentIds = new Set(
     db().talentInvitations.filter((i) => i.jobId === job.id && i.status === "ACCEPTED").map((i) => i.talentId),
   );
@@ -99,15 +104,58 @@ export default async function JobDetailPage({
 
       <p className="card p-5 text-slate-700">{job.description}</p>
 
+      {/* Phase F: a hire, recorded on the post — who, when, salary range. */}
+      {hire && (
+        <section className="card border-emerald-200 bg-emerald-50 p-5">
+          <h2 className="font-bold text-emerald-900">Hired — {hiredTalentUser?.name ?? "talent"}</h2>
+          <p className="mt-1 text-sm text-emerald-800">
+            Hired on {fmtDate(hire.hiredAt)} · Salary range {money(hire.salaryMinCents)}–{money(hire.salaryMaxCents)} / year, agreed directly and paid off-platform.
+            There is no escrow and no pay page on a hire.
+          </p>
+        </section>
+      )}
+
+      {/* Phase F: external vacancy — Apply leaves Localent for the
+          company's own opening. No in-app application, no escrow, no
+          milestones — ever. */}
+      {job.isExternal && (
+        <section className="card border-violet-200 bg-violet-50 p-5">
+          <h2 className="font-bold text-violet-900">External vacancy{job.externalCompany ? ` — ${job.externalCompany}` : ""}</h2>
+          <p className="mt-1 text-sm text-violet-800">
+            This role is posted on the company&apos;s own site. Applying takes you there — Localent doesn&apos;t
+            take an application, hold money, or track the hire.
+            {job.externalSource ? ` Listed from: ${job.externalSource}.` : ""}
+          </p>
+          {job.externalApplyUrl && (
+            <a href={job.externalApplyUrl} target="_blank" rel="noopener noreferrer" className="btn-action mt-3 inline-block">
+              Apply on company site ↗
+            </a>
+          )}
+        </section>
+      )}
+
       <section className="card p-5">
-        <h2 className="font-bold text-slate-900">Budget &amp; terms</h2>
+        <h2 className="font-bold text-slate-900">{job.type === "JOB" ? "Salary & terms" : "Budget & terms"}</h2>
         <p className="mt-2 text-sm text-slate-600">
-          Budget {money(job.budgetMinCents)}{job.budgetMinCents !== job.budgetMaxCents ? `–${money(job.budgetMaxCents)}` : ""}
-          {job.type === "JOB" && " · Employment-style post — talent applies with their profile and resume."}
-          {job.type === "CONTRACT" && " · Multi-week / retainer-style — pros bid and talent may apply."}
-          {job.type === "GIG" && job.riskLevel === "SIMPLE" && " · One-off task — open to anyone, take it at the budget midpoint."}
-          {job.type === "GIG" && job.riskLevel === "LICENSED" && " · One-off task — verified pros bid."}
-          <br />Paid through milestone escrow: 30% deposit, then the balance on completion. Your money is only released when the work is confirmed done.
+          {job.type === "JOB" ? (
+            <>
+              Salary {money(job.budgetMinCents)}{job.budgetMinCents !== job.budgetMaxCents ? `–${money(job.budgetMaxCents)}` : ""} / year
+              {job.employmentType ? ` · ${EMPLOYMENT_TYPE_LABELS[job.employmentType]}` : ""}
+              {job.workMode ? ` · ${WORK_MODE_LABELS[job.workMode]}` : ""}
+              {job.minExperienceYears !== null ? ` · ${job.minExperienceYears}+ yr${job.minExperienceYears === 1 ? "" : "s"} experience` : ""}
+              {job.skillsArray.length > 0 ? ` · Skills: ${job.skillsArray.join(", ")}` : ""}
+              {" · "}Employment-style post — talent applies with their profile and resume.
+              <br />A hire is agreed directly: salary is settled with the person hired and paid off-platform. No escrow, no milestones, no pay page on a hire.
+            </>
+          ) : (
+            <>
+              Budget {money(job.budgetMinCents)}{job.budgetMinCents !== job.budgetMaxCents ? `–${money(job.budgetMaxCents)}` : ""}
+              {job.type === "CONTRACT" && " · Multi-week / retainer-style — pros bid and talent may apply."}
+              {job.type === "GIG" && job.riskLevel === "SIMPLE" && " · One-off task — open to anyone, take it at the budget midpoint."}
+              {job.type === "GIG" && job.riskLevel === "LICENSED" && " · One-off task — verified pros bid."}
+              <br />Paid through milestone escrow: 30% deposit, then the balance on completion. Your money is only released when the work is confirmed done.
+            </>
+          )}
         </p>
         {/* Phase D: contract terms on the post, when the poster set them. */}
         {job.type === "CONTRACT" && job.contractTerms && (
@@ -171,7 +219,7 @@ export default async function JobDetailPage({
                 <textarea id="coverNote" name="coverNote" required rows={4} className="input" placeholder="Why you're a fit — relevant experience, when you can start, anything the employer should know…" />
               </div>
               <div>
-                <label className="label" htmlFor="proposedDollars">Proposed amount ($) — optional</label>
+                <label className="label" htmlFor="proposedDollars">{job.type === "JOB" ? "Expected salary ($ / year) — optional" : "Proposed amount ($) — optional"}</label>
                 <input id="proposedDollars" name="proposedDollars" type="number" min="1" step="1" className="input" placeholder="Leave blank to discuss pay" />
                 <p className="mt-1 text-xs text-slate-500">Leave it blank if you&rsquo;d rather discuss pay — “interested, discuss pay” is a valid application.</p>
               </div>
@@ -284,7 +332,7 @@ export default async function JobDetailPage({
                       )}
                     </div>
                     <p className="mt-2 text-sm text-slate-600">“{a.coverNote}”</p>
-                    {a.proposedAmountCents !== null && <p className="mt-1 text-sm">Proposed amount: <span className="font-semibold">{money(a.proposedAmountCents)}</span></p>}
+                    {a.proposedAmountCents !== null && <p className="mt-1 text-sm">{job.type === "JOB" ? "Expected salary: " : "Proposed amount: "}<span className="font-semibold">{money(a.proposedAmountCents)}{job.type === "JOB" ? " / year" : ""}</span></p>}
                     {profile && <Link href={`/talent/${profile.id}`} className="mt-1 inline-block text-sm font-semibold text-trust">View full profile →</Link>}
                     {job.status === "OPEN" && (a.status === "PENDING" || a.status === "SHORTLISTED") && (
                       <div className="mt-3 flex flex-wrap gap-2">
@@ -296,7 +344,7 @@ export default async function JobDetailPage({
                         )}
                         <form action={acceptApplicationAction}>
                           <input type="hidden" name="applicationId" value={a.id} />
-                          <button className="btn-action px-3 py-1.5 text-sm" type="submit">Accept{a.proposedAmountCents === null ? " (budget midpoint)" : ` — ${money(a.proposedAmountCents)}`}</button>
+                          <button className="btn-action px-3 py-1.5 text-sm" type="submit">{job.type === "JOB" ? `Accept — hire ${talent?.name?.split(" ")[0] ?? "talent"}` : `Accept${a.proposedAmountCents === null ? " (budget midpoint)" : ` — ${money(a.proposedAmountCents)}`}`}</button>
                         </form>
                         <form action={declineApplicationAction}>
                           <input type="hidden" name="applicationId" value={a.id} />
@@ -313,8 +361,10 @@ export default async function JobDetailPage({
         </section>
       )}
 
-      {/* ── Accepted talent: on-site work ─────────────────────────────── */}
-      {isWorker && user?.role === "TALENT" && (
+      {/* ── Accepted talent: on-site work (escrowed gigs/contracts only — a
+          hire has no check-in, photos or completion code; the salary is
+          agreed directly). ─────────────────────────────── */}
+      {isWorker && user?.role === "TALENT" && job.status !== "HIRED" && (
         <section className="card p-5">
           <h2 className="font-bold text-slate-900">Your work on this job</h2>
           <p className="mt-1 text-sm text-slate-500">You were accepted for this post. Check in on site, add before/after photos, then enter the customer&rsquo;s completion code to request release.</p>
@@ -377,12 +427,29 @@ export default async function JobDetailPage({
         </section>
       )}
 
+      {/* ── Hired talent: no escrow machinery — salary and start are
+          agreed directly with the employer (chat below is unmasked once
+          hired, so contact details can be shared). ──────────── */}
+      {isWorker && user?.role === "TALENT" && job.status === "HIRED" && (
+        <section className="card border-emerald-200 bg-emerald-50 p-5">
+          <h2 className="font-bold text-emerald-900">You were hired for this role</h2>
+          <p className="mt-1 text-sm text-emerald-800">
+            Salary range {money(job.budgetMinCents)}–{money(job.budgetMaxCents)} / year — agree the final
+            number and start date with the employer in the chat below. There is no escrow, no
+            completion code and no pay page on a hire.
+          </p>
+        </section>
+      )}
+
       {user && canChat(user, job) && (
-        <Chat job={job} viewerId={user.id} funded={funded} back={`/jobs/${job.id}`} />
+        // Phase F: a hire unmasks contact details like a funded deposit
+        // does — the hire IS the trust event (identity known, application
+        // accepted), and no deposit will ever fund on a HIRED job.
+        <Chat job={job} viewerId={user.id} funded={funded || job.status === "HIRED"} back={`/jobs/${job.id}`} />
       )}
       {isOwner && (
         <p className="text-sm text-slate-500">
-          <Link href={`/dashboard/customer/jobs/${job.id}`} className="font-semibold text-trust">Open the dashboard view</Link> for escrow, scheduling and reviews.
+          <Link href={`/dashboard/customer/jobs/${job.id}`} className="font-semibold text-trust">Open the dashboard view</Link> {job.type === "JOB" ? "for the hire, applications and messages." : "for escrow, scheduling and reviews."}
         </p>
       )}
     </div>

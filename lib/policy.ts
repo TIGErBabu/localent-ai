@@ -6,8 +6,11 @@ export function isJobCustomer(user: User, job: JobPost): boolean { return user.r
 // The accepted worker for a job: the pro who won a GIG/CONTRACT bid, or
 // the talent whose application was accepted on a JOB/CONTRACT post.
 // (Acceptance always creates a real ACCEPTED Bid — lib/phase-b.ts — so
-// the accepted bid is the single source of truth for both paths.)
+// the accepted bid is the single source of truth for both paths, EXCEPT
+// a Phase F hire: a HIRED job has no bid, so the hired talent is the
+// worker there.)
 export function isJobPro(user: User, job: JobPost): boolean {
+  if (job.status === "HIRED" && job.hiredTalentId === user.id) return true;
   const bid = acceptedBid(job.id);
   return (user.role === "PRO" || user.role === "TALENT") && bid?.proId === user.id;
 }

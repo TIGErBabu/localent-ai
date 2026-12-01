@@ -1,17 +1,12 @@
 import Link from "next/link";
 import { requireRole } from "@/lib/session";
-import { talentProfileByUserId } from "@/lib/store";
-import { allCategoriesForVertical, categoryLabel, config, type Vertical } from "@/lib/config";
+import { adapter, db, talentProfileByUserId } from "@/lib/store";
+import { categoryLabel, config } from "@/lib/config";
+import { roleSuggestions } from "@/lib/phase-f";
 import { TalentNav } from "@/components/DashNav";
 import { deleteResumeAction, updateTalentProfileAction, uploadResumeAction } from "@/app/actions";
 import ChangePasswordForm from "@/components/ChangePasswordForm";
-
-// Phase E: tag pickers grouped by vertical (same set as registration).
-const GROUPS: { key: Vertical; label: string }[] = [
-  { key: "tech", label: "Tech roles" },
-  { key: "freelance", label: "Freelance — design, product & project" },
-  { key: "local", label: "Local services & general work" },
-];
+import TalentRoleFields from "@/components/TalentRoleFields";
 
 const RESUME_MESSAGES: Record<string, { ok: boolean; text: string }> = {
   saved: { ok: true, text: "Resume uploaded." },
@@ -31,6 +26,12 @@ export default async function TalentProfilePage({
   const p = talentProfileByUserId(user.id);
   if (!p) return <div><TalentNav active="profile" /><p className="card p-5">No talent profile found for this account.</p></div>;
   const resumeMsg = sp.resume ? RESUME_MESSAGES[sp.resume] : undefined;
+  // Phase F: same typed intake as registration — the first stored
+  // category is the primary role, the rest are "looking into" roles.
+  await adapter.ensureReady();
+  const suggestions = roleSuggestions(db().talentProfiles);
+  const primaryRole = p.categories.length ? categoryLabel(p.categories[0]) : "";
+  const lookingInto = p.categories.slice(1, 5).map((c) => categoryLabel(c));
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -55,51 +56,13 @@ export default async function TalentProfilePage({
           <label className="label" htmlFor="bio">About you</label>
           <textarea id="bio" name="bio" rows={4} className="input" defaultValue={p.bio ?? ""} />
         </div>
-        <fieldset>
-          <legend className="label">Categories</legend>
-          <div className="space-y-3">
-            {GROUPS.map((g) => (
-              <div key={g.key}>
-                <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{g.label}</p>
-                <div className="mt-1 flex flex-wrap gap-2">
-                  {allCategoriesForVertical(g.key).map((c) => (
-                    <label key={c.slug} className="flex items-center gap-2 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium">
-                      <input type="checkbox" name="categories" value={c.slug} defaultChecked={p.categories.includes(c.slug)} className="h-4 w-4 accent-[#1E3A8A]" /> {c.label}
-                      {c.status === "intake-only" && (
-                        <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">Early access</span>
-                      )}
-                    </label>
-                  ))}
-                </div>
-              </div>
-            ))}
-            {(() => {
-              const custom = p.categories.filter((c) => !config.categories.some((x) => x.slug === c));
-              if (!custom.length) return null;
-              return (
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Your custom roles</p>
-                  <div className="mt-1 flex flex-wrap gap-2">
-                    {custom.map((c) => (
-                      <label key={c} className="flex items-center gap-2 rounded-full border border-trust bg-trust-soft px-3 py-1.5 text-sm font-medium text-trust">
-                        <input type="checkbox" name="categories" value={c} defaultChecked className="h-4 w-4 accent-[#1E3A8A]" /> {categoryLabel(c)}
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              );
-            })()}
-          </div>
-          <div className="mt-3">
-            <label className="label" htmlFor="custom-categories">Add your own role (comma-separated, up to 5)</label>
-            <input id="custom-categories" name="customCategories" type="text" placeholder="e.g. AI Engineer, Production Engineer" className="input" />
-            <p className="mt-1 text-xs text-slate-400">Custom roles are searchable right away — no approval needed.</p>
-          </div>
-        </fieldset>
-        <div>
-          <label className="label" htmlFor="skills">Skills (comma-separated)</label>
-          <input id="skills" name="skills" className="input" defaultValue={p.skillsArray.join(", ")} placeholder="e.g. TypeScript, React, PostgreSQL" />
-        </div>
+        <TalentRoleFields
+          suggestions={suggestions}
+          idPrefix="profile-talent"
+          defaultPrimaryRole={primaryRole}
+          defaultLookingInto={lookingInto}
+          defaultSkills={p.skillsArray.join(", ")}
+        />
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="label" htmlFor="years">Years of experience</label>

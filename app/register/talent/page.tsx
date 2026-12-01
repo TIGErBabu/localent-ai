@@ -1,20 +1,19 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { registerTalentAction } from "@/app/actions";
-import { allCategoriesForVertical, config, type Vertical } from "@/lib/config";
+import { adapter, db } from "@/lib/store";
+import { config } from "@/lib/config";
+import { roleSuggestions } from "@/lib/phase-f";
 import { SOURCE_COPY } from "@/lib/verticals";
+import TalentRoleFields from "@/components/TalentRoleFields";
 
 export const metadata: Metadata = { title: "Join as talent" };
 
-// Phase E: tag pickers are grouped by vertical. Live categories first;
-// intake-only categories are offered too, marked Early access — they are
-// the intake tags for verticals with no live supply yet.
-const GROUPS: { key: Vertical; label: string }[] = [
-  { key: "tech", label: "Tech roles" },
-  { key: "freelance", label: "Freelance — design, product & project" },
-  { key: "local", label: "Local services & general work" },
-];
-
+// Phase F: type your roles, don't tick boxes. The form leads with "What
+// do you do?" (free text + suggestions), Skills free text is promoted,
+// and "Roles you're looking into" takes up to 4 typed roles — all in
+// components/TalentRoleFields, backed by the built-ins + custom roles
+// already in use (lib/phase-f.ts roleSuggestions).
 export default async function RegisterTalentPage({
   searchParams,
 }: {
@@ -22,6 +21,8 @@ export default async function RegisterTalentPage({
 }) {
   const sp = await searchParams;
   const sourceCopy = sp.source ? SOURCE_COPY[sp.source] : undefined;
+  await adapter.ensureReady();
+  const suggestions = roleSuggestions(db().talentProfiles);
 
   return (
     <div className="mx-auto max-w-lg space-y-6">
@@ -80,36 +81,7 @@ export default async function RegisterTalentPage({
             <label className="label" htmlFor="talent-headline">Headline</label>
             <input id="talent-headline" name="headline" type="text" placeholder="e.g. Full-stack developer — React, Node & Postgres" className="input" />
           </div>
-          <fieldset>
-            <legend className="label">What do you do? (pick all that apply)</legend>
-            <p className="mb-3 text-xs text-slate-500">Roles marked Early access are intake tags for verticals still opening — pick them and you will be matched first when that work goes live.</p>
-            <div className="space-y-3">
-              {GROUPS.map((g) => (
-                <div key={g.key}>
-                  <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{g.label}</p>
-                  <div className="mt-1 flex flex-wrap gap-2">
-                    {allCategoriesForVertical(g.key).map((c) => (
-                      <label key={c.slug} className="flex items-center gap-2 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium">
-                        <input type="checkbox" name="categories" value={c.slug} className="h-4 w-4 accent-[#1E3A8A]" /> {c.label}
-                        {c.status === "intake-only" && (
-                          <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">Early access</span>
-                        )}
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </fieldset>
-          <div>
-            <label className="label" htmlFor="talent-custom-categories">Don&apos;t see your role? Add your own (comma-separated, up to 5)</label>
-            <input id="talent-custom-categories" name="customCategories" type="text" placeholder="e.g. AI Engineer, Production Engineer" className="input" />
-            <p className="mt-1 text-xs text-slate-400">Custom roles are searchable right away — no approval needed. Roles are effectively unlimited, so add whatever describes you.</p>
-          </div>
-          <div>
-            <label className="label" htmlFor="talent-skills">Skills (comma-separated)</label>
-            <input id="talent-skills" name="skills" type="text" placeholder="e.g. TypeScript, React, PostgreSQL" className="input" />
-          </div>
+          <TalentRoleFields suggestions={suggestions} idPrefix="register-talent" />
           <div>
             <label className="label" htmlFor="talent-years">Years of experience</label>
             <input id="talent-years" name="years" type="number" min="0" max="60" defaultValue={0} className="input" />
@@ -148,7 +120,8 @@ export default async function RegisterTalentPage({
           </li>
           <li>
             <span className="font-semibold text-slate-800">No fees to join — </span>
-            the platform only earns when paid work completes through escrow.
+            the platform only earns on paid gig and contract work completed through escrow.
+            Being hired for a Tech job costs you nothing.
           </li>
         </ul>
         {config.demoMode && (

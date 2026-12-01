@@ -77,6 +77,18 @@
 //     adapter level, the re-fetch-after-refresh pattern persisting, and a
 //     source-order guard pinning forceRefresh() before findJob() inside
 //     requestCompletionAction.
+// 16. Phase F — three verticals, properly separated: JOB accept records a
+//     hire (no bid, no milestones, no escrow, no pay page) while CONTRACT
+//     accepts keep the escrow path; external Tech listings never take an
+//     application or create milestones; the three posting forms are
+//     category-scoped per vertical (sink example only on Local, contract
+//     terms only on Freelance, salary range only on Tech); the directory
+//     merges into Local browse with its badge + claim CTA and signed-up
+//     pros sorting above it; local-talent individuals appear in Local
+//     browse; talent intake is typed (primary role + up to 4 looking-into
+//     roles + free-text skills) via the existing arrays; gateway cards
+//     carry no competitor names and escrow claims are scoped to Local +
+//     Freelance; and the GIG/CONTRACT money regressions stay cent-exact.
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { PrismaDataAdapter } from "../lib/prisma-adapter";
@@ -125,6 +137,24 @@ import {
   terminateContractForJob,
 } from "../lib/phase-d";
 import {
+  acceptJobApplicationInStore,
+  createExternalListingInStore,
+  createJobPostInStore,
+  hireForJob,
+  isLocalIndividual,
+  LOOKING_INTO_MAX,
+  parseTalentIntake,
+  parseTypedRoles,
+  postFormConfigForVertical,
+  postFormRouteForType,
+  resolveRoleCategory,
+  roleSuggestions,
+} from "../lib/phase-f";
+import {
+  jobPostToPrisma,
+  rowToJobPost,
+} from "../lib/prisma-mapping";
+import {
   computeStoreDiff,
   DELEGATE_BY_KEY,
   emptyStoreData,
@@ -144,7 +174,10 @@ import {
 } from "../lib/storage";
 import { resolvePayoutDestination } from "../lib/adapters";
 import {
+  DIRECTORY_BADGE,
   isTestUserId,
+  localBrowseEntries,
+  mergedLocalProviderCount,
   publicProRating,
   searchJobsInVertical,
   SOURCE_COPY,
@@ -302,7 +335,7 @@ function diffTests() {
     id: "j1", customerId: "u1", title: "Leak", category: "plumbing",
     description: "d", budgetMinCents: 100, budgetMaxCents: 200,
     locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
-    status: "OPEN", type: "GIG", riskLevel: "LICENSED", contractTerms: null, preferredDate: "2026-11-20", matchedProLimit: 5,
+    status: "OPEN", type: "GIG", riskLevel: "LICENSED", hiredTalentId: null, hiredAt: null, isExternal: false, externalApplyUrl: null, externalCompany: null, externalSource: null, employmentType: null, workMode: null, minExperienceYears: null, skillsArray: [], contractTerms: null, preferredDate: "2026-11-20", matchedProLimit: 5,
     completionCode: null, completionCodeHash: null,
     completionRequestedAt: null, createdAt: "2026-11-16T10:00:00.000Z",
   });
@@ -808,7 +841,7 @@ function phaseBDiffTests() {
     id: "j1", customerId: "u1", title: "Hire a dev", category: "software-developer",
     description: "d", budgetMinCents: 400000, budgetMaxCents: 600000,
     locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
-    status: "OPEN", type: "JOB", riskLevel: "LICENSED", contractTerms: null, preferredDate: "2026-12-07", matchedProLimit: 5,
+    status: "OPEN", type: "JOB", riskLevel: "LICENSED", hiredTalentId: null, hiredAt: null, isExternal: false, externalApplyUrl: null, externalCompany: null, externalSource: null, employmentType: null, workMode: null, minExperienceYears: null, skillsArray: [], contractTerms: null, preferredDate: "2026-12-07", matchedProLimit: 5,
     completionCode: null, completionCodeHash: null,
     completionRequestedAt: null, createdAt: "2026-11-16T10:00:00.000Z",
   });
@@ -927,36 +960,74 @@ function phaseBFlowTests() {
   const appCount = store.applications.filter((a) => a.jobId === job.id).length;
   check("JOB post now has 2 applications", appCount === 2, `got ${appCount}`);
 
-  // Employer accepts the demo application ($5,000 proposed): a real
-  // ACCEPTED Bid appears with the server-side split, 30/70 milestones
-  // land, the job is ACCEPTED, and the other application is DECLINED.
+  // Employer accepts the demo application ($5,000 proposed salary
+  // expectation): Phase F — a JOB accept is a HIRE, not an escrowed
+  // engagement. The application is ACCEPTED, the job is HIRED with
+  // who/when on the post, the other application is DECLINED — and there
+  // is NO bid, NO milestones, NO escrow, NO pay page. The salary range
+  // comes from the post ($72,000–$96,000 / year in the seed).
   const demoApp = store.applications.find((a) => a.id === "app-demo-dev")!;
   const accepted = acceptApplicationInStore(store, job, demoApp);
   check("accept application succeeds", accepted.ok, accepted.ok ? "" : accepted.error);
-  if (accepted.ok) {
-    const bid = accepted.bid;
+  if (accepted.ok && accepted.kind === "HIRED") {
+    const hire = accepted.hire;
     check(
-      "accepted bid at the proposed $5,000 with the 10/5 split",
-      bid.status === "ACCEPTED" && bid.totalAmountCents === 500000 &&
-        bid.proCommissionCents === 50000 && bid.customerFeeCents === 25000 &&
-        bid.netPayoutCents === 450000,
-      `total=${bid.totalAmountCents} commission=${bid.proCommissionCents} fee=${bid.customerFeeCents} net=${bid.netPayoutCents}`,
+      "JOB accept → hire: job HIRED, hired talent + time on the post, salary range from the post",
+      job.status === "HIRED" && job.hiredTalentId === "u-talent-dev" && !!job.hiredAt &&
+        hire.talentId === "u-talent-dev" && hire.jobId === job.id &&
+        hire.salaryMinCents === 7200000 && hire.salaryMaxCents === 9600000,
+      `status=${job.status} hiredTalentId=${job.hiredTalentId} salary=${hire.salaryMinCents}/${hire.salaryMaxCents}`,
     );
-    const ms = store.paymentMilestones.filter((m) => m.jobId === job.id).sort((a, b) => a.seq - b.seq);
     check(
-      "30/70 milestones created ($1,500 / $3,500)",
-      ms.length === 2 && ms[0].amountCents === 150000 && ms[1].amountCents === 350000,
-      `got ${ms.map((m) => m.amountCents).join("/")}`,
+      "hire creates NO bid and NO milestones",
+      store.bids.filter((b) => b.jobId === job.id).length === 0 &&
+        store.paymentMilestones.filter((m) => m.jobId === job.id).length === 0,
+      `bids=${store.bids.filter((b) => b.jobId === job.id).length} milestones=${store.paymentMilestones.filter((m) => m.jobId === job.id).length}`,
     );
-    check("job is ACCEPTED", job.status === "ACCEPTED");
     check(
       "other application DECLINED, accepted one ACCEPTED",
       demoApp.status === "ACCEPTED" &&
         store.applications.find((a) => a.talentId === "u-talent-data")!.status === "DECLINED",
     );
-    // A second accept on the same (now closed) job is refused.
+    // A second accept on the same (now hired) job is refused.
     const again = acceptApplicationInStore(store, job, store.applications.find((a) => a.talentId === "u-talent-data")!);
-    check("re-accept on a closed job is refused", !again.ok);
+    check("re-accept on a hired job is refused", !again.ok);
+  } else if (accepted.ok) {
+    check("JOB accept must be a hire, not an escrow accept", false, `kind=${accepted.kind}`);
+  }
+
+  // The escrow accept path still lives — on a CONTRACT post. Same
+  // $5,000 proposed amount as the old JOB assertion: a real ACCEPTED Bid
+  // with the server-side split, 30/70 milestones, job ACCEPTED, other
+  // application DECLINED.
+  const contractJob = store.jobPosts.find((j) => j.id === "job-contract-dev")!;
+  const contractTalent = store.users.find((u) => u.id === "u-talent-dev")!;
+  const contractApplied = submitApplicationInStore(store, contractJob, contractTalent, {
+    coverNote: "12-week build.", proposedAmountCents: 500000,
+  });
+  check("CONTRACT flow: talent applies to the CONTRACT post", contractApplied.ok, contractApplied.ok ? "" : contractApplied.error);
+  if (contractApplied.ok) {
+    const contractAccepted = acceptApplicationInStore(store, contractJob, contractApplied.application);
+    check("CONTRACT accept succeeds", contractAccepted.ok, contractAccepted.ok ? "" : contractAccepted.error);
+    if (contractAccepted.ok && contractAccepted.kind === "ACCEPTED") {
+      const bid = contractAccepted.bid;
+      check(
+        "accepted bid at the proposed $5,000 with the 10/5 split",
+        bid.status === "ACCEPTED" && bid.totalAmountCents === 500000 &&
+          bid.proCommissionCents === 50000 && bid.customerFeeCents === 25000 &&
+          bid.netPayoutCents === 450000,
+        `total=${bid.totalAmountCents} commission=${bid.proCommissionCents} fee=${bid.customerFeeCents} net=${bid.netPayoutCents}`,
+      );
+      const ms = store.paymentMilestones.filter((m) => m.jobId === contractJob.id).sort((a, b) => a.seq - b.seq);
+      check(
+        "30/70 milestones created ($1,500 / $3,500)",
+        ms.length === 2 && ms[0].amountCents === 150000 && ms[1].amountCents === 350000,
+        `got ${ms.map((m) => m.amountCents).join("/")}`,
+      );
+      check("CONTRACT job is ACCEPTED", contractJob.status === "ACCEPTED");
+    } else if (contractAccepted.ok) {
+      check("CONTRACT accept must be an escrow accept, not a hire", false, `kind=${contractAccepted.kind}`);
+    }
   }
 
   // Package "Book now": the $99 drain-cleaning package becomes a GIG job
@@ -1106,6 +1177,7 @@ async function main() {
   payoutDestinationTests();
   phaseEVerticalTests();
   switcherSourceTests();
+  phaseFTests();
   if (failures > 0) {
     console.error(`\n${failures} check(s) FAILED`);
     process.exit(1);
@@ -1127,7 +1199,7 @@ function phaseCDiffTests() {
     id: "j1", customerId: "u1", title: "Move boxes", category: "moving",
     description: "d", budgetMinCents: 8000, budgetMaxCents: 14000,
     locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
-    status: "OPEN", type: "GIG", riskLevel: "LICENSED", contractTerms: null, preferredDate: "2026-12-03", matchedProLimit: 5,
+    status: "OPEN", type: "GIG", riskLevel: "LICENSED", hiredTalentId: null, hiredAt: null, isExternal: false, externalApplyUrl: null, externalCompany: null, externalSource: null, employmentType: null, workMode: null, minExperienceYears: null, skillsArray: [], contractTerms: null, preferredDate: "2026-12-03", matchedProLimit: 5,
     completionCode: null, completionCodeHash: null,
     completionRequestedAt: null, createdAt: "2026-11-16T10:00:00.000Z",
   });
@@ -1161,7 +1233,7 @@ function ladderStore(jobs: number, rating: number | null, openDispute: boolean):
       id: jobId, customerId: "u-cust", title: `Done job ${i}`, category: "moving",
       description: "d", budgetMinCents: 8000, budgetMaxCents: 14000,
       locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
-      status: "COMPLETED", type: "GIG", riskLevel: "SIMPLE", contractTerms: null, preferredDate: null, matchedProLimit: 5,
+      status: "COMPLETED", type: "GIG", riskLevel: "SIMPLE", hiredTalentId: null, hiredAt: null, isExternal: false, externalApplyUrl: null, externalCompany: null, externalSource: null, employmentType: null, workMode: null, minExperienceYears: null, skillsArray: [], contractTerms: null, preferredDate: null, matchedProLimit: 5,
       completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: ISO,
     });
     store.bids.push({
@@ -1301,7 +1373,7 @@ function phaseCFlowTests() {
     id: "job-big", customerId: "u-cust", title: "Big clean", category: "cleaning",
     description: "d", budgetMinCents: 18000, budgetMaxCents: 26000,
     locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
-    status: "OPEN", type: "GIG", riskLevel: "SIMPLE", contractTerms: null, preferredDate: null, matchedProLimit: 5,
+    status: "OPEN", type: "GIG", riskLevel: "SIMPLE", hiredTalentId: null, hiredAt: null, isExternal: false, externalApplyUrl: null, externalCompany: null, externalSource: null, employmentType: null, workMode: null, minExperienceYears: null, skillsArray: [], contractTerms: null, preferredDate: null, matchedProLimit: 5,
     completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: ISO,
   };
   liftedStore.jobPosts.push(liftedJob);
@@ -1398,7 +1470,7 @@ function bidGateTests() {
     id, customerId: "u-cust", title: `Gig ${id}`, category: "electrical",
     description: "d", budgetMinCents: 15000, budgetMaxCents: 30000,
     locationLat: 29.64, locationLng: -82.32, locationLabel: "Gainesville, FL",
-    status: "OPEN", type, riskLevel, contractTerms: null, preferredDate: null, matchedProLimit: 5,
+    status: "OPEN", type, riskLevel, contractTerms: null, hiredTalentId: null, hiredAt: null, isExternal: false, externalApplyUrl: null, externalCompany: null, externalSource: null, employmentType: null, workMode: null, minExperienceYears: null, skillsArray: [], preferredDate: null, matchedProLimit: 5,
     completionCode: null, completionCodeHash: null,
     completionRequestedAt: null, createdAt: ISO,
   });
@@ -1449,7 +1521,7 @@ function phaseDDiffTests() {
     id: "j1", customerId: "u1", title: "Rebuild booking flow", category: "software-developer",
     description: "d", budgetMinCents: 600000, budgetMaxCents: 900000,
     locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
-    status: "OPEN", type: "CONTRACT", riskLevel: "LICENSED", contractTerms: null, preferredDate: "2026-12-07", matchedProLimit: 5,
+    status: "OPEN", type: "CONTRACT", riskLevel: "LICENSED", hiredTalentId: null, hiredAt: null, isExternal: false, externalApplyUrl: null, externalCompany: null, externalSource: null, employmentType: null, workMode: null, minExperienceYears: null, skillsArray: [], contractTerms: null, preferredDate: "2026-12-07", matchedProLimit: 5,
     completionCode: null, completionCodeHash: null,
     completionRequestedAt: null, createdAt: "2026-11-16T10:00:00.000Z",
   });
@@ -1539,7 +1611,7 @@ function phaseDDiffTests() {
       id: "j1", customerId: "u1", title: "Rebuild booking flow", category: "software-developer",
       description: "d", budgetMinCents: 600000, budgetMaxCents: 900000,
       locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
-      status: "OPEN", type: "CONTRACT", riskLevel: "LICENSED",
+      status: "OPEN", type: "CONTRACT", riskLevel: "LICENSED", hiredTalentId: null, hiredAt: null, isExternal: false, externalApplyUrl: null, externalCompany: null, externalSource: null, employmentType: null, workMode: null, minExperienceYears: null, skillsArray: [],
       contractDurationWeeks: 12, contractRateType: "FIXED", contractRateAmountCents: 750000,
       contractStartDate: new Date("2026-12-07T12:00:00.000Z"), contractRenewal: true,
       preferredDate: new Date("2026-12-07T12:00:00.000Z"), matchedProLimit: 5,
@@ -1602,7 +1674,7 @@ function phaseDDiffTests() {
       id: "j2", customerId: "u1", title: "Leak", category: "plumbing",
       description: "d", budgetMinCents: 15000, budgetMaxCents: 30000,
       locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
-      status: "OPEN", type: "GIG", riskLevel: "LICENSED",
+      status: "OPEN", type: "GIG", riskLevel: "LICENSED", hiredTalentId: null, hiredAt: null, isExternal: false, externalApplyUrl: null, externalCompany: null, externalSource: null, employmentType: null, workMode: null, minExperienceYears: null, skillsArray: [],
       contractDurationWeeks: null, contractRateType: null, contractRateAmountCents: null,
       contractStartDate: null, contractRenewal: false,
       preferredDate: null, matchedProLimit: 5,
@@ -1655,7 +1727,7 @@ function phaseDStore(): StoreData {
       id, customerId: "u-cust", title: `${type} ${id}`, category,
       description: "d", budgetMinCents: min, budgetMaxCents: max,
       locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
-      status: "OPEN", type, riskLevel: "LICENSED", contractTerms: terms, preferredDate: null, matchedProLimit: 5,
+      status: "OPEN", type, riskLevel: "LICENSED", hiredTalentId: null, hiredAt: null, isExternal: false, externalApplyUrl: null, externalCompany: null, externalSource: null, employmentType: null, workMode: null, minExperienceYears: null, skillsArray: [], contractTerms: terms, preferredDate: null, matchedProLimit: 5,
       completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: ISO,
     });
   };
@@ -1728,7 +1800,7 @@ function phaseDFlowTests() {
     id: "job-done", customerId: "u-cust", title: "Done", category: "software-developer",
     description: "d", budgetMinCents: 10000, budgetMaxCents: 20000,
     locationLat: 29.65, locationLng: -82.32, locationLabel: "Gainesville, FL",
-    status: "COMPLETED", type: "JOB", riskLevel: "LICENSED", contractTerms: null, preferredDate: null, matchedProLimit: 5,
+    status: "COMPLETED", type: "JOB", riskLevel: "LICENSED", hiredTalentId: null, hiredAt: null, isExternal: false, externalApplyUrl: null, externalCompany: null, externalSource: null, employmentType: null, workMode: null, minExperienceYears: null, skillsArray: [], contractTerms: null, preferredDate: null, matchedProLimit: 5,
     completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: ISO,
   });
   s.bids.push({
@@ -1789,11 +1861,11 @@ function phaseDFlowTests() {
   if (applied.ok) {
     const acceptedApp = acceptApplicationInStore(cStore, cJob, applied.application);
     check("contract flow: employer accepts → ACCEPTED bid at $7,500",
-      acceptedApp.ok && acceptedApp.bid.totalAmountCents === 750000 && acceptedApp.bid.status === "ACCEPTED");
+      acceptedApp.ok && acceptedApp.kind === "ACCEPTED" && acceptedApp.bid.totalAmountCents === 750000 && acceptedApp.bid.status === "ACCEPTED");
     const milestones = cStore.paymentMilestones.filter((m) => m.jobId === cJob.id).sort((a, b) => a.seq - b.seq);
     check("contract flow: 30/70 milestones exact ($2,250 / $5,250)",
       milestones.length === 2 && milestones[0].amountCents === 225000 && milestones[1].amountCents === 525000);
-    if (acceptedApp.ok) {
+    if (acceptedApp.ok && acceptedApp.kind === "ACCEPTED") {
       const contract = maybeCreateContract(cStore, cJob, acceptedApp.bid);
       check("contract flow: Contract ACTIVE, terms snapshotted, first-period value = accepted amount",
         !!contract && contract.status === "ACTIVE" && contract.amountCents === 750000 &&
@@ -1830,15 +1902,18 @@ function phaseDFlowTests() {
     !!proContract && proContract.status === "ACTIVE" && proContract.amountCents === 800000 &&
     proContract.workerId === "u-pro" && proContract.durationWeeks === 12);
 
-  // ── No contract for JOB/GIG accepts ──
+  // ── No contract for JOB/GIG accepts (Phase F: a JOB accept is a hire) ──
   const jStore = phaseDStore();
   const jJob = jStore.jobPosts.find((j) => j.id === "job-hire")!;
   const jAlex = jStore.users.find((u) => u.id === "u-alex")!;
   const jApplied = submitApplicationInStore(jStore, jJob, jAlex, { coverNote: "Interested.", proposedAmountCents: 500000 });
   if (jApplied.ok) {
     const jAccepted = acceptApplicationInStore(jStore, jJob, jApplied.application);
-    check("no contract for a JOB accept",
-      jAccepted.ok && maybeCreateContract(jStore, jJob, jAccepted.bid) === null && jStore.contracts.length === 0);
+    check("no contract for a JOB accept — it is a hire, with no bid at all",
+      jAccepted.ok && jAccepted.kind === "HIRED" && jJob.status === "HIRED" &&
+        jStore.contracts.length === 0 &&
+        jStore.bids.filter((b) => b.jobId === jJob.id).length === 0 &&
+        jStore.paymentMilestones.filter((m) => m.jobId === jJob.id).length === 0);
   } else {
     check("no contract for a JOB accept (apply failed)", false, jApplied.error);
   }
@@ -1850,7 +1925,7 @@ function phaseDFlowTests() {
   const tApplied = submitApplicationInStore(tStore, tJob, tAlex, { coverNote: "ok", proposedAmountCents: 750000 });
   if (tApplied.ok) {
     const tAccepted = acceptApplicationInStore(tStore, tJob, tApplied.application);
-    if (tAccepted.ok) {
+    if (tAccepted.ok && tAccepted.kind === "ACCEPTED") {
       const tContract = maybeCreateContract(tStore, tJob, tAccepted.bid)!;
       const stranger = tStore.users.find((u) => u.id === "u-riley")!;
       check("end contract: a stranger cannot end it",
@@ -1860,7 +1935,7 @@ function phaseDFlowTests() {
       check("end contract: ending an already-closed contract rejected",
         !endContractInStore(tStore, tContract, tAlex).ok);
     } else {
-      check("end contract: accept failed", false, tAccepted.error);
+      check("end contract: accept failed", false, tAccepted.ok ? "wrong kind (HIRED, not ACCEPTED)" : tAccepted.error);
     }
   } else {
     check("end contract: apply failed", false, tApplied.error);
@@ -1872,13 +1947,13 @@ function phaseDFlowTests() {
   const rApplied = submitApplicationInStore(rStore, rJob, rAlex, { coverNote: "ok", proposedAmountCents: 750000 });
   if (rApplied.ok) {
     const rAccepted = acceptApplicationInStore(rStore, rJob, rApplied.application);
-    if (rAccepted.ok) {
+    if (rAccepted.ok && rAccepted.kind === "ACCEPTED") {
       const rContract = maybeCreateContract(rStore, rJob, rAccepted.bid)!;
       const terminated = terminateContractForJob(rStore, rJob);
       check("refund path: terminateContractForJob closes an ACTIVE contract",
         terminated?.status === "TERMINATED" && terminated.id === rContract.id);
     } else {
-      check("refund path: accept failed", false, rAccepted.error);
+      check("refund path: accept failed", false, rAccepted.ok ? "wrong kind (HIRED, not ACCEPTED)" : rAccepted.error);
     }
   } else {
     check("refund path: apply failed", false, rApplied.error);
@@ -2168,9 +2243,13 @@ function phaseEVerticalTests() {
       typeof c.icon === "string" && c.icon.length > 0));
   check("config: 36 categories (37 pre-dedupe minus the collapsed duplicate)",
     config.categories.length === 36);
-  check("config: live locals are the five with live supply",
+  // Phase F: nanny / babysitter / gardening / errands went live for
+  // individuals in Local (talent accounts are the supply) — nine live
+  // locals now, not five. The pinned list moves here deliberately; see
+  // Part 16 for the browse behaviour that justifies it.
+  check("config: live locals are the nine with live supply (Phase F: individuals live)",
     JSON.stringify(liveCategoriesForVertical("local").map((c) => c.slug)) ===
-    JSON.stringify(["plumbing", "electrical", "handyman", "moving", "cleaning"]));
+    JSON.stringify(["plumbing", "electrical", "handyman", "moving", "cleaning", "gardening", "babysitting", "nanny", "errands"]));
   check("config: live tech is software-developer + data-analyst",
     JSON.stringify(liveCategoriesForVertical("tech").map((c) => c.slug)) ===
     JSON.stringify(["software-developer", "data-analyst"]));
@@ -2228,11 +2307,14 @@ function phaseEVerticalTests() {
     searchJobsInVertical(seed, "tech", {}).every((j) => j.type === "JOB") &&
     searchJobsInVertical(seed, "freelance", {}).every((j) => j.type === "CONTRACT") &&
     searchJobsInVertical(seed, "local", {}).every((j) => j.type === "GIG"));
-  check("isolation: gateway counts on the seed are local 5 gigs / freelance 1 / tech 1, 6 pros, 2 tech talent",
+  // Phase F: local pros is the MERGED count now (6 signed-up pros + 3
+  // directory listings) — the directory IS the Local browse, so the
+  // gateway number counts it. See Part 16 for the merge guards.
+  check("isolation: gateway counts on the seed are local 5 gigs / freelance 1 / tech 1, 9 merged local providers, 2 tech talent",
     (() => {
       const c = verticalCounts(seed, null);
       return c.local.openPosts === 5 && c.freelance.openPosts === 1 && c.tech.openPosts === 1 &&
-        c.local.pros === 6 && c.tech.talent === 2;
+        c.local.pros === 9 && c.tech.talent === 2;
     })());
   // Talent search is vertical-pinned too.
   check("isolation: talent search in /tech finds the dev talent, never a plumber",
@@ -2396,12 +2478,16 @@ function phaseEVerticalTests() {
   check("source guard: /tech hero CTA wires to talent registration with priority source",
     techSrc.includes("/register/talent?source=tech-priority") &&
     techSrc.includes("Upload Resume for Priority Matching") &&
-    techSrc.includes("/dashboard/customer/jobs/new?type=JOB"));
+    // Phase F: the shared form is retired — the post-a-job CTA goes
+    // straight to the Tech job form.
+    techSrc.includes("/dashboard/customer/jobs/new/tech"));
   const freelanceSrc = readFileSync(new URL("../app/freelance/page.tsx", import.meta.url), "utf8");
   check("source guard: /freelance hero CTAs wire to founding registration + CONTRACT post form",
     freelanceSrc.includes("/register/talent?source=freelance-founding") &&
     freelanceSrc.includes("Join as a Founding Freelancer") &&
-    freelanceSrc.includes("/dashboard/customer/jobs/new?type=CONTRACT"));
+    // Phase F: the shared form is retired — the post-a-job CTA goes
+    // straight to the Freelance brief form.
+    freelanceSrc.includes("/dashboard/customer/jobs/new/freelance"));
   const pillSrc = readFileSync(new URL("../components/PillSearch.tsx", import.meta.url), "utf8");
   check("source guard: pill search submits with the vertical's fixed type param",
     pillSrc.includes("meta.searchParams") && pillSrc.includes('name="q"') && pillSrc.includes('name="scope"'));
@@ -2472,6 +2558,490 @@ function switcherSourceTests() {
     actionsSrc.includes("?error=weak${sourceSuffix}"));
   check("wiring: no file upload was added to the registration action (copy fix only)",
     !/registerTalentAction[\s\S]{0,1200}uploadResume/.test(actionsSrc));
+}
+
+// ─── Part 16: Phase F — three verticals, properly separated ─────────────────
+// Guards the deliberate break with Phase B: a JOB accept is a HIRE now
+// (application ACCEPTED + job HIRED with who/when/salary range — no bid,
+// no milestones, no escrow, no pay page), while CONTRACT accepts keep the
+// escrow path exactly. External listings never take an application and
+// never create milestones. The three posting forms are scoped per
+// vertical in config AND enforced server-side. The directory merges into
+// Local browse (pros above, directory badged + claim CTA). Local-talent
+// individuals appear in Local browse. Talent intake is typed, not
+// ticked. Gateway cards carry no competitor names. Money regressions
+// stay cent-exact.
+function phaseFTests() {
+  console.log("Part 16: Phase F — hire model, external listings, three forms, merged browse, typed intake:");
+
+  const ISO_F = "2026-11-30T10:00:00.000Z";
+  const mkUser = (id: string, role: "CUSTOMER" | "TALENT" | "ADMIN", name: string) => ({
+    id, email: `${id}@test.dev`, passwordHash: "h", role, name,
+    phoneNumber: null, phoneVerified: false, createdAt: ISO_F,
+  });
+  const jobInput = (over: Partial<Parameters<typeof createJobPostInStore>[2]> = {}) => ({
+    type: "JOB" as const,
+    title: "Frontend developer",
+    category: "software-developer",
+    description: "Build the booking flow.",
+    budgetMinDollars: null,
+    budgetMaxDollars: null,
+    salaryMinDollars: 80000,
+    salaryMaxDollars: 120000,
+    riskLevelChoice: null,
+    locationLabel: "Remote",
+    preferredDate: null,
+    streetAddress: "",
+    unit: null,
+    zip: "",
+    accessNotes: null,
+    contractTermsRaw: null,
+    employmentType: "FULL_TIME",
+    workMode: "REMOTE",
+    minExperienceYears: 3,
+    skills: "React, TypeScript",
+    ...over,
+  });
+
+  // ── (a) JOB accept → hire, no bid/milestones ───────────────────────────
+  const hStore = emptyStoreData();
+  const hCust = mkUser("u-cust", "CUSTOMER", "Maya");
+  const hAlex = mkUser("u-alex", "TALENT", "Alex Morgan");
+  const hRiley = mkUser("u-riley", "TALENT", "Riley Chen");
+  hStore.users.push(hCust, hAlex, hRiley);
+  const hJobCreated = createJobPostInStore(hStore, hCust, jobInput());
+  check("hire flow: JOB post created with salary range as budget, JOB fields set, no contract terms",
+    hJobCreated.ok && hJobCreated.job.type === "JOB" && hJobCreated.job.status === "OPEN" &&
+    hJobCreated.job.budgetMinCents === 8000000 && hJobCreated.job.budgetMaxCents === 12000000 &&
+    hJobCreated.job.employmentType === "FULL_TIME" && hJobCreated.job.workMode === "REMOTE" &&
+    hJobCreated.job.minExperienceYears === 3 && hJobCreated.job.skillsArray.join(",") === "React,TypeScript" &&
+    hJobCreated.job.contractTerms === null && !hJobCreated.job.isExternal,
+    hJobCreated.ok ? "" : hJobCreated.error);
+  const hJob = hJobCreated.ok ? hJobCreated.job : hStore.jobPosts[0];
+  const hApp1 = submitApplicationInStore(hStore, hJob, hAlex, { coverNote: "Five years React.", proposedAmountCents: 10000000 });
+  const hApp2 = submitApplicationInStore(hStore, hJob, hRiley, { coverNote: "Interested, discuss pay.", proposedAmountCents: null });
+  check("hire flow: two applications land on the JOB post", hApp1.ok && hApp2.ok);
+  if (hApp1.ok && hApp2.ok) {
+    const hired = acceptApplicationInStore(hStore, hJob, hApp1.application);
+    check("hire flow: accept returns kind HIRED (not an escrow accept)",
+      hired.ok && hired.kind === "HIRED");
+    if (hired.ok && hired.kind === "HIRED") {
+      check("hire flow: job HIRED, hiredTalentId + hiredAt on the post, salary range from the post",
+        hJob.status === "HIRED" && hJob.hiredTalentId === "u-alex" && !!hJob.hiredAt &&
+          hired.hire.jobId === hJob.id && hired.hire.talentId === "u-alex" &&
+          hired.hire.salaryMinCents === 8000000 && hired.hire.salaryMaxCents === 12000000);
+      check("hire flow: hireForJob reads the hire back off the post",
+        hireForJob(hStore, hJob)?.talentId === "u-alex" &&
+          hireForJob(hStore, hJob)?.salaryMaxCents === 12000000);
+    }
+    check("hire flow: NO bid and NO milestones exist for the hired job",
+      hStore.bids.filter((b) => b.jobId === hJob.id).length === 0 &&
+        hStore.paymentMilestones.filter((m) => m.jobId === hJob.id).length === 0);
+    check("hire flow: accepted application ACCEPTED, other DECLINED",
+      hApp1.application.status === "ACCEPTED" && hApp2.application.status === "DECLINED");
+    check("hire flow: re-accept on a HIRED job is refused",
+      !acceptApplicationInStore(hStore, hJob, hApp2.application).ok);
+    check("hire flow: direct hire helper refuses a CONTRACT post",
+      (() => {
+        const cStore = emptyStoreData();
+        cStore.users.push(hCust, hAlex);
+        const c = createJobPostInStore(cStore, hCust, {
+          ...jobInput(), type: "CONTRACT", category: "software-developer",
+          budgetMinDollars: 6000, budgetMaxDollars: 9000,
+          salaryMinDollars: null, salaryMaxDollars: null,
+          contractTermsRaw: { durationWeeks: "12", rateType: "FIXED", rateAmountDollars: "7500", startDate: "2026-12-07", renewal: "on" },
+        });
+        if (!c.ok) return false;
+        const ap = submitApplicationInStore(cStore, c.job, hAlex, { coverNote: "ok", proposedAmountCents: 750000 });
+        if (!ap.ok) return false;
+        return !acceptJobApplicationInStore(cStore, c.job, ap.application).ok;
+      })());
+  }
+
+  // ── (b) External listings ───────────────────────────────────────────────
+  const eStore = emptyStoreData();
+  const eAdmin = mkUser("u-admin", "ADMIN", "Ava Park");
+  const eCust = mkUser("u-cust2", "CUSTOMER", "Jordan");
+  eStore.users.push(eAdmin, eCust, hAlex);
+  const extInput = {
+    company: "Acme Corp",
+    title: "Senior React Developer",
+    category: "software-developer",
+    description: "Own the frontend.",
+    locationLabel: "Austin, TX",
+    salaryMinDollars: 90000,
+    salaryMaxDollars: 130000,
+    externalApplyUrl: "https://careers.acme.example/jobs/123",
+    source: "Company careers page",
+    employmentType: "FULL_TIME",
+    workMode: "REMOTE",
+    minExperienceYears: 5,
+    skills: "React, TypeScript",
+  };
+  check("external: non-admin cannot create one",
+    !createExternalListingInStore(eStore, eCust, extInput).ok);
+  check("external: http (non-https) apply URL rejected",
+    !createExternalListingInStore(eStore, eAdmin, { ...extInput, externalApplyUrl: "http://careers.acme.example/jobs/123" }).ok);
+  check("external: non-tech category rejected",
+    !createExternalListingInStore(eStore, eAdmin, { ...extInput, category: "plumbing" }).ok);
+  check("external: salary min above max rejected",
+    !createExternalListingInStore(eStore, eAdmin, { ...extInput, salaryMinDollars: 130000, salaryMaxDollars: 90000 }).ok);
+  const ext = createExternalListingInStore(eStore, eAdmin, extInput);
+  check("external: admin creates a curated listing (JOB, OPEN, external, company + URL + source)",
+    ext.ok && ext.job.type === "JOB" && ext.job.status === "OPEN" && ext.job.isExternal &&
+      ext.job.externalCompany === "Acme Corp" &&
+      ext.job.externalApplyUrl === "https://careers.acme.example/jobs/123" &&
+      ext.job.externalSource === "Company careers page" &&
+      ext.job.budgetMinCents === 9000000 && ext.job.budgetMaxCents === 13000000,
+    ext.ok ? "" : ext.error);
+  if (ext.ok) {
+    const extJob = ext.job;
+    check("external: no milestones exist for it",
+      eStore.paymentMilestones.filter((m) => m.jobId === extJob.id).length === 0);
+    check("external: talent cannot apply to it (canApplyToJob false)",
+      !submitApplicationInStore(eStore, extJob, hAlex, { coverNote: "I want this.", proposedAmountCents: null }).ok);
+    check("external: direct hire helper refuses it even with a hand-made application",
+      (() => {
+        eStore.applications.push({
+          id: "app-ext", jobId: extJob.id, talentId: "u-alex", coverNote: "hand-made",
+          proposedAmountCents: null, status: "PENDING", createdAt: ISO_F,
+        });
+        const app = eStore.applications.find((a) => a.id === "app-ext")!;
+        return !acceptJobApplicationInStore(eStore, extJob, app).ok &&
+          !acceptApplicationInStore(eStore, extJob, app).ok;
+      })());
+    check("external: still no milestones after the refused attempts",
+      eStore.paymentMilestones.filter((m) => m.jobId === extJob.id).length === 0);
+    check("external: Tech search at scope usa finds it (nationwide), by company town label",
+      searchJobsInVertical(eStore, "tech", { scope: "usa" }).some((j) => j.id === extJob.id));
+    check("external: Tech search is still type-scoped (a GIG never leaks into tech)",
+      !searchJobsInVertical(eStore, "tech", { scope: "usa" }).some((j) => j.type !== "JOB"));
+  }
+
+  // ── (c) Three posting forms — config + server enforcement ───────────────
+  const localCfg = postFormConfigForVertical("local");
+  const freeCfg = postFormConfigForVertical("freelance");
+  const techCfg = postFormConfigForVertical("tech");
+  check("forms: Local is the gig form — live local categories only, sink example, risk choice, budget, no terms, no salary",
+    localCfg.type === "GIG" && localCfg.hasBudget && localCfg.hasRiskChoice &&
+      !localCfg.hasContractTerms && !localCfg.hasSalaryRange &&
+      localCfg.titlePlaceholder.includes("Kitchen sink leak") &&
+      localCfg.categories.every((c) => c.vertical === "local" && c.status === "live") &&
+      localCfg.categories.some((c) => c.slug === "plumbing") &&
+      !localCfg.categories.some((c) => c.slug === "software-developer"));
+  check("forms: Freelance is the brief form — freelance + tech categories, contract terms ONLY here",
+    freeCfg.type === "CONTRACT" && freeCfg.hasBudget && freeCfg.hasContractTerms &&
+      !freeCfg.hasSalaryRange && !freeCfg.hasRiskChoice &&
+      freeCfg.categories.some((c) => c.slug === "ui-ux-designer") &&
+      freeCfg.categories.some((c) => c.slug === "software-developer") &&
+      !freeCfg.categories.some((c) => c.slug === "plumbing"));
+  check("forms: Tech is the job form — salary range ONLY here, no budget, no terms, no risk",
+    techCfg.type === "JOB" && techCfg.hasSalaryRange && !techCfg.hasBudget &&
+      !techCfg.hasContractTerms && !techCfg.hasRiskChoice &&
+      techCfg.hasEmploymentType && techCfg.hasWorkMode && techCfg.hasSkills && techCfg.hasMinExperience &&
+      techCfg.categories.every((c) => c.vertical === "tech") &&
+      !techCfg.categories.some((c) => c.slug === "plumbing"));
+  check("forms: sink example appears ONLY on Local; contract terms ONLY on Freelance; salary ONLY on Tech",
+    !freeCfg.titlePlaceholder.includes("sink") && !techCfg.titlePlaceholder.includes("sink") &&
+      !localCfg.hasContractTerms && !techCfg.hasContractTerms && freeCfg.hasContractTerms &&
+      !localCfg.hasSalaryRange && !freeCfg.hasSalaryRange && techCfg.hasSalaryRange);
+  check("forms: one route per type — gig / brief / job",
+    postFormRouteForType("GIG") === "/dashboard/customer/jobs/new" &&
+      postFormRouteForType("CONTRACT") === "/dashboard/customer/jobs/new/freelance" &&
+      postFormRouteForType("JOB") === "/dashboard/customer/jobs/new/tech");
+  check("forms: role typeahead resolves a label to its tech slug, rejects other verticals + nonsense",
+    resolveRoleCategory("Software Developer", "tech") === "software-developer" &&
+      resolveRoleCategory("software-developer", "tech") === "software-developer" &&
+      resolveRoleCategory("AI Engineer", "tech") === "ai-engineer" &&
+      resolveRoleCategory("Plumbing", "tech") === null &&
+      resolveRoleCategory("No Such Role", "tech") === null);
+  // Server enforcement (hand-built posts cannot cross the lines).
+  const fStore = emptyStoreData();
+  fStore.users.push(hCust);
+  check("forms: GIG with a tech category is rejected server-side",
+    !createJobPostInStore(fStore, hCust, {
+      ...jobInput(), type: "GIG", category: "software-developer",
+      budgetMinDollars: 100, budgetMaxDollars: 200,
+      salaryMinDollars: null, salaryMaxDollars: null,
+    }).ok);
+  check("forms: JOB with a local category is rejected server-side",
+    !createJobPostInStore(fStore, hCust, jobInput({ category: "plumbing" })).ok);
+  check("forms: JOB without a salary range is rejected server-side",
+    !createJobPostInStore(fStore, hCust, jobInput({ salaryMinDollars: null, salaryMaxDollars: null })).ok);
+  check("forms: JOB with contract terms sent is stored WITHOUT terms (dropped, never stored)",
+    (() => {
+      const r = createJobPostInStore(fStore, hCust, jobInput({
+        contractTermsRaw: { durationWeeks: "12", rateType: "FIXED", rateAmountDollars: "7500", startDate: "2026-12-07", renewal: "on" },
+      }));
+      return r.ok && r.job.contractTerms === null;
+    })());
+  check("forms: CONTRACT parses its terms; GIG never carries terms",
+    (() => {
+      const c = createJobPostInStore(fStore, hCust, {
+        ...jobInput(), type: "CONTRACT", category: "software-developer",
+        budgetMinDollars: 6000, budgetMaxDollars: 9000,
+        salaryMinDollars: null, salaryMaxDollars: null,
+        contractTermsRaw: { durationWeeks: "12", rateType: "FIXED", rateAmountDollars: "7500", startDate: "2026-12-07", renewal: "on" },
+      });
+      const g = createJobPostInStore(fStore, hCust, {
+        ...jobInput(), type: "GIG", category: "plumbing",
+        budgetMinDollars: 150, budgetMaxDollars: 300,
+        salaryMinDollars: null, salaryMaxDollars: null,
+      });
+      return c.ok && c.job.contractTerms?.durationWeeks === 12 && c.job.contractTerms?.rateAmountCents === 750000 &&
+        g.ok && g.job.contractTerms === null;
+    })());
+  // The three form pages render the right fields (source-level, same
+  // pattern as Part 15's wiring checks).
+  const gigSrc = readFileSync(new URL("../app/dashboard/customer/jobs/new/page.tsx", import.meta.url), "utf8");
+  const briefSrc = readFileSync(new URL("../app/dashboard/customer/jobs/new/freelance/page.tsx", import.meta.url), "utf8");
+  const jobSrc = readFileSync(new URL("../app/dashboard/customer/jobs/new/tech/page.tsx", import.meta.url), "utf8");
+  check("forms: gig page has the sink example (via config placeholder) + risk choice, no contract terms fields",
+    gigSrc.includes("cfg.titlePlaceholder") && gigSrc.includes('name="riskLevel"') &&
+      !gigSrc.includes('name="durationWeeks"') && !gigSrc.includes('name="rateAmountDollars"') &&
+      gigSrc.includes('value="GIG"'));
+  check("forms: gig page redirects ?type=CONTRACT / ?type=JOB to the right form (shared form retired)",
+    gigSrc.includes('redirect("/dashboard/customer/jobs/new/freelance")') &&
+      gigSrc.includes('redirect("/dashboard/customer/jobs/new/tech")'));
+  check("forms: brief page has the contract terms group and no salary fields",
+    briefSrc.includes("Contract terms") && briefSrc.includes('name="durationWeeks"') &&
+      briefSrc.includes('name="rateAmountDollars"') && !briefSrc.includes('name="salaryMin"') &&
+      briefSrc.includes('value="CONTRACT"'));
+  check("forms: job page has salary range + role typeahead + employment type + work mode, no budget/terms/risk",
+    jobSrc.includes('name="salaryMin"') && jobSrc.includes('name="salaryMax"') &&
+      jobSrc.includes('name="employmentType"') && jobSrc.includes('name="workMode"') &&
+      jobSrc.includes('list="tech-role-suggestions"') && !jobSrc.includes('name="budgetMin"') &&
+      !jobSrc.includes("Contract terms") && !jobSrc.includes('name="riskLevel"') &&
+      jobSrc.includes('value="JOB"'));
+
+  // ── (d) Directory merge + badging + local individuals ───────────────────
+  const seed = buildSeed();
+  const plumbingEntries = localBrowseEntries(seed, null, "plumbing");
+  const firstPro = plumbingEntries.findIndex((e) => e.kind === "pro");
+  const firstDir = plumbingEntries.findIndex((e) => e.kind === "directory");
+  check("browse: plumbing entries put signed-up pros above directory listings",
+    firstPro !== -1 && firstDir !== -1 && firstPro < firstDir);
+  check("browse: directory entry is the seeded Demo Plumbing Co. with its category",
+    plumbingEntries.some((e) => e.kind === "directory" && e.listing.businessName === "Demo Plumbing Co."));
+  check("browse: badge text is exactly the brief wording",
+    DIRECTORY_BADGE === "Directory listing — not yet on Localent");
+  check("browse: merged Local count exceeds the signed-up pro count (directory adds supply)",
+    mergedLocalProviderCount(seed, null) > visibleCompanyProfiles(seed, null).length);
+  check("browse: gateway local pros count is the merged count",
+    verticalCounts(seed, null).local.pros === mergedLocalProviderCount(seed, null));
+  const servicesSrc = readFileSync(new URL("../app/services/[category]/page.tsx", import.meta.url), "utf8");
+  check("browse: services page renders the directory badge + claim CTA + no-escrow note",
+    servicesSrc.includes("DIRECTORY_BADGE") && servicesSrc.includes("Own this business? Claim it") &&
+      servicesSrc.includes("DIRECTORY_NO_ESCROW_NOTE") && servicesSrc.includes("localBrowseEntries"));
+  // Local individuals: a nanny talent appears in Local browse as talent.
+  const nannyStore = buildSeed();
+  nannyStore.users.push({
+    id: "u-talent-nanny", email: "nanny@test.dev", passwordHash: "h", role: "TALENT",
+    name: "Nina Patel", phoneNumber: null, phoneVerified: false, createdAt: ISO_F,
+  });
+  nannyStore.talentProfiles.push({
+    id: "tp-nanny", userId: "u-talent-nanny", headline: "Nanny — evenings & weekends",
+    bio: "Ten years with toddlers.", skillsArray: ["First aid", "Homework help"],
+    categories: ["nanny"], yearsExperience: 10, availability: "AVAILABLE",
+    serviceRadiusMiles: 25, locationLat: 29.6516, locationLng: -82.3248,
+    locationLabel: "Downtown Gainesville", resumeStorageKey: null, resumeFileName: null,
+    resumeUploadedAt: null, createdAt: ISO_F,
+  });
+  const nannyProfile = nannyStore.talentProfiles.find((p) => p.id === "tp-nanny")!;
+  const devProfile = nannyStore.talentProfiles.find((p) => p.id === "tp-dev")!;
+  check("browse: a nanny profile IS a local individual; a dev profile is NOT",
+    isLocalIndividual(nannyProfile) && !isLocalIndividual(devProfile));
+  const nannyEntries = localBrowseEntries(nannyStore, null, "nanny");
+  check("browse: nanny category view lists the individual as local talent",
+    nannyEntries.some((e) => e.kind === "talent" && e.profile.id === "tp-nanny"));
+  check("browse: the dev profile never appears in the nanny view",
+    !nannyEntries.some((e) => e.kind === "talent" && e.profile.id === "tp-dev"));
+
+  // ── (e) Talent typeahead data paths ──────────────────────────────────────
+  const suggestions = roleSuggestions(seed.talentProfiles);
+  check("intake: suggestions include built-ins (Software Developer, AI Engineer)",
+    suggestions.some((s) => s.slug === "software-developer" && s.label === "Software Developer") &&
+      suggestions.some((s) => s.slug === "ai-engineer" && s.label === "AI Engineer"));
+  check("intake: suggestions include the custom role actually in use (prompt-engineer)",
+    suggestions.some((s) => s.slug === "prompt-engineer"));
+  check("intake: parseTypedRoles slugifies, dedupes and caps at 4",
+    JSON.stringify(parseTypedRoles("AI Engineer, ai-engineer, Nanny, Data Analyst, QA Engineer", LOOKING_INTO_MAX)) ===
+      JSON.stringify(["ai-engineer", "nanny", "data-analyst", "qa-engineer"]) &&
+      LOOKING_INTO_MAX === 4);
+  const intake = parseTalentIntake({
+    primaryRole: "Nanny",
+    lookingInto: "Product Manager, Data Analyst, AI Engineer, QA Engineer, DevOps Engineer",
+    checkedCategories: [],
+    customCategories: "",
+    skills: "First aid, patience, homework help",
+  });
+  check("intake: primary role first, looking-into capped at 4, skills parsed",
+    intake.categories[0] === "nanny" && intake.categories.length === 5 &&
+      intake.categories.slice(1).join(",") === "product-manager,data-analyst,ai-engineer,qa-engineer" &&
+      intake.skills.join(",") === "First aid,patience,homework help");
+  const regSrc = readFileSync(new URL("../app/register/talent/page.tsx", import.meta.url), "utf8");
+  const profSrc = readFileSync(new URL("../app/dashboard/talent/profile/page.tsx", import.meta.url), "utf8");
+  const roleFieldsSrc = readFileSync(new URL("../components/TalentRoleFields.tsx", import.meta.url), "utf8");
+  check("intake: registration page has no checkbox grid — it renders the typed-fields component",
+    !regSrc.includes('type="checkbox"') && regSrc.includes("TalentRoleFields") &&
+      regSrc.includes("roleSuggestions"));
+  check("intake: the typed-fields component leads with \"What do you do?\" + primary role + looking-into + skills",
+    roleFieldsSrc.includes("What do you do?") && roleFieldsSrc.includes('name="primaryRole"') &&
+      roleFieldsSrc.includes('name="lookingInto"') && roleFieldsSrc.includes('name="skills"'));
+  check("intake: profile editor uses the same typed fields (one parser, both forms)",
+    !profSrc.includes('type="checkbox"') && profSrc.includes("TalentRoleFields") &&
+      profSrc.includes("defaultPrimaryRole") && profSrc.includes("defaultLookingInto"));
+  check("intake: both forms render suggestions from roleSuggestions (built-ins + custom in use)",
+    regSrc.includes("roleSuggestions") && profSrc.includes("roleSuggestions"));
+
+  // ── (f) Gateway copy — own words, escrow scoped ─────────────────────────
+  const noCompetitor = (s: string) => !/thumbtack|upwork|linkedin/i.test(s);
+  check("gateway: Local audience is the brief wording (verified pros, escrow-protected)",
+    VERTICALS.find((v) => v.id === "local")?.audience === "Homeowners · Verified pros, escrow-protected");
+  check("gateway: Freelance audience is the brief wording (real contracts, paid through escrow)",
+    VERTICALS.find((v) => v.id === "freelance")?.audience === "Clients + freelancers · Real contracts, paid through escrow");
+  check("gateway: Tech audience is the brief wording (resumes matched first)",
+    VERTICALS.find((v) => v.id === "tech")?.audience === "Candidates + recruiters · Resumes matched first");
+  check("gateway: no vertical audience or blurb names a competitor",
+    VERTICALS.every((v) => noCompetitor(v.audience) && noCompetitor(v.blurb)));
+  const gatewaySrc = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
+  const techSrc = readFileSync(new URL("../app/tech/page.tsx", import.meta.url), "utf8");
+  check("gateway: gateway + tech pages carry no competitor names anywhere",
+    noCompetitor(gatewaySrc) && noCompetitor(techSrc));
+  check("gateway: hero scopes escrow to Local + Freelance and says Tech hires are off-platform",
+    gatewaySrc.includes("Tech jobs are hires") && !gatewaySrc.includes("every payment runs through milestone escrow"));
+  check("gateway: escrow section is headed Local + Freelance, not every job",
+    gatewaySrc.includes("How escrow works — Local + Freelance"));
+  check("gateway: tech page no longer claims hired work runs on milestone escrow",
+    !techSrc.includes("same milestone escrow") && techSrc.includes("no escrow on a hire"));
+
+  // ── (g) Money regressions — GIG/CONTRACT unchanged, cent-exact ──────────
+  // $99 package → M1 $31.19 / M2 $72.76 / total $103.95 (Part 6 rule).
+  const pkgStore = buildSeed();
+  const pkgCustomer = pkgStore.users.find((u) => u.id === "u-cust-maya")!;
+  const pkg = pkgStore.servicePackages.find((p) => p.id === "pkg-drain-99")!;
+  const booked = bookPackageInStore(pkgStore, pkg, pkgCustomer, {
+    streetAddress: "418 NW 8th Ave", unit: null, zip: "32601", accessNotes: null, preferredDate: "2026-12-05",
+  });
+  check("money: $99 package books at $99 with 30/70 milestones ($29.70 / $69.30)",
+    booked.ok && booked.job.budgetMinCents === 9900 &&
+      pkgStore.paymentMilestones.filter((m) => m.jobId === booked.job.id).map((m) => m.amountCents).sort((a, b) => a - b).join("/") === "2970/6930");
+  if (booked.ok) {
+    const fee99 = splitAcrossMilestones(495, 2970, 6930);
+    check("money: $99 pay page still reads M1 $31.19 / M2 $72.76 / $103.95",
+      2970 + fee99.m1 === 3119 && 6930 + fee99.m2 === 7276);
+  }
+  // $180 bid → M1 $56.70 / M2 $132.30.
+  const bidStore = emptyStoreData();
+  bidStore.users.push(
+    mkUser("u-cust-b", "CUSTOMER", "Maya"),
+    { ...mkUser("u-pro-b", "PRO" as never, "FlowRight"), role: "PRO" },
+  );
+  const bidJob = createJobPostInStore(bidStore, bidStore.users[0], {
+    ...jobInput(), type: "GIG", category: "plumbing",
+    budgetMinDollars: 150, budgetMaxDollars: 300,
+    salaryMinDollars: null, salaryMaxDollars: null,
+  });
+  check("money: $180 bid fixture posts as a GIG", bidJob.ok, bidJob.ok ? "" : bidJob.error);
+  if (bidJob.ok) {
+    const b = bidJob.job;
+    bidStore.bids.push({
+      id: "bid-180", jobId: b.id, proId: "u-pro-b", totalAmountCents: 18000,
+      proCommissionRateBps: 1000, proCommissionCents: 1800, customerFeeRateBps: 500,
+      customerFeeCents: 900, netPayoutCents: 16200, proposalText: "fix it",
+      status: "PENDING", expiresAt: ISO_F, createdAt: ISO_F,
+    });
+    const pending = bidStore.bids.find((x) => x.id === "bid-180")!;
+    acceptBidInStore(bidStore, b, pending);
+    const ms = bidStore.paymentMilestones.filter((m) => m.jobId === b.id).sort((a, b) => a.seq - b.seq);
+    const fee180 = splitAcrossMilestones(900, ms[0].amountCents, ms[1].amountCents);
+    check("money: $180 bid → milestones $54.00 / $126.00, pay page M1 $56.70 / M2 $132.30",
+      ms.length === 2 && ms[0].amountCents === 5400 && ms[1].amountCents === 12600 &&
+        ms[0].amountCents + fee180.m1 === 5670 && ms[1].amountCents + fee180.m2 === 13230);
+  }
+  // SIMPLE take $110 → M1 $33 / M2 $77.
+  const takeStore = emptyStoreData();
+  takeStore.users.push(mkUser("u-cust-t", "CUSTOMER", "Maya"), mkUser("u-tal-t", "TALENT", "Alex"));
+  const takeJob = createJobPostInStore(takeStore, takeStore.users[0], {
+    ...jobInput(), type: "GIG", category: "moving",
+    budgetMinDollars: 80, budgetMaxDollars: 140,
+    salaryMinDollars: null, salaryMaxDollars: null,
+  });
+  check("money: SIMPLE take fixture posts as an open SIMPLE gig", takeJob.ok, takeJob.ok ? "" : takeJob.error);
+  if (takeJob.ok) {
+    const taken = takeGigInStore(takeStore, takeJob.job, takeStore.users[1]);
+    const ms = takeStore.paymentMilestones.filter((m) => m.jobId === takeJob.job.id).sort((a, b) => a.seq - b.seq);
+    check("money: SIMPLE take $110 → accepted bid $110, milestones $33.00 / $77.00",
+      taken.ok && taken.totalAmountCents === 11000 &&
+        ms.length === 2 && ms[0].amountCents === 3300 && ms[1].amountCents === 7700);
+  }
+  // CONTRACT $7,500 → M1 $2,362.50 / M2 $5,512.50.
+  const cStore2 = phaseDStore();
+  const cJob2 = cStore2.jobPosts.find((j) => j.id === "job-contract")!;
+  const cAlex2 = cStore2.users.find((u) => u.id === "u-alex")!;
+  const cApplied2 = submitApplicationInStore(cStore2, cJob2, cAlex2, { coverNote: "12-week build.", proposedAmountCents: 750000 });
+  check("money: CONTRACT $7,500 application lands", cApplied2.ok, cApplied2.ok ? "" : cApplied2.error);
+  if (cApplied2.ok) {
+    const cAccepted2 = acceptApplicationInStore(cStore2, cJob2, cApplied2.application);
+    const ms = cStore2.paymentMilestones.filter((m) => m.jobId === cJob2.id).sort((a, b) => a.seq - b.seq);
+    const fee7500 = splitAcrossMilestones(37500, ms[0]?.amountCents ?? 0, ms[1]?.amountCents ?? 0);
+    check("money: CONTRACT $7,500 → milestones $2,250 / $5,250, pay page M1 $2,362.50 / M2 $5,512.50",
+      cAccepted2.ok && cAccepted2.kind === "ACCEPTED" && ms.length === 2 &&
+        ms[0].amountCents === 225000 && ms[1].amountCents === 525000 &&
+        ms[0].amountCents + fee7500.m1 === 236250 && ms[1].amountCents + fee7500.m2 === 551250);
+  }
+
+  // ── (h) New fields survive the Prisma round-trip + diff ─────────────────
+  const rtJob: JobPost = {
+    id: "job-rt", customerId: "u-cust", title: "Frontend developer", category: "software-developer",
+    description: "d", budgetMinCents: 8000000, budgetMaxCents: 12000000,
+    locationLat: 29.65, locationLng: -82.32, locationLabel: "Remote",
+    status: "HIRED", type: "JOB", riskLevel: "LICENSED",
+    contractTerms: null,
+    hiredTalentId: "u-alex", hiredAt: ISO_F,
+    isExternal: false, externalApplyUrl: null, externalCompany: null, externalSource: null,
+    employmentType: "FULL_TIME", workMode: "REMOTE", minExperienceYears: 3,
+    skillsArray: ["React", "TypeScript"],
+    preferredDate: null, matchedProLimit: 5,
+    completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: ISO_F,
+  };
+  const rtPayload = jobPostToPrisma(rtJob, (id: string) => id);
+  const rtBack = rowToJobPost(rtPayload as Row);
+  check("mapping: hire + external + JOB fields survive store → Prisma payload → store",
+    rtBack.status === "HIRED" && rtBack.hiredTalentId === "u-alex" && rtBack.hiredAt === ISO_F &&
+      rtBack.isExternal === false && rtBack.employmentType === "FULL_TIME" &&
+      rtBack.workMode === "REMOTE" && rtBack.minExperienceYears === 3 &&
+      rtBack.skillsArray.join(",") === "React,TypeScript");
+  const extPayload = jobPostToPrisma({ ...rtJob, id: "job-rt2", status: "OPEN", hiredTalentId: null, hiredAt: null, isExternal: true, externalApplyUrl: "https://careers.acme.example/jobs/1", externalCompany: "Acme Corp", externalSource: "Careers page" }, (id: string) => id);
+  const extBack = rowToJobPost(extPayload as Row);
+  check("mapping: external listing fields survive the round-trip",
+    extBack.isExternal === true && extBack.externalApplyUrl === "https://careers.acme.example/jobs/1" &&
+      extBack.externalCompany === "Acme Corp" && extBack.externalSource === "Careers page");
+  const diffBase: StoreData = emptyStoreData();
+  diffBase.users.push(mkUser("u-cust", "CUSTOMER", "Maya"));
+  const diffNext = structuredClone(diffBase);
+  diffNext.jobPosts.push(rtJob);
+  const d = computeStoreDiff(diffBase, diffNext);
+  check("diff: a HIRED JOB post is exactly one jobPosts upsert (no other table touched)",
+    d.jobPosts.upserts.length === 1 &&
+      Object.values(d).reduce((n, t) => n + t.upserts.length + t.deleteIds.length, 0) === 1);
+
+  // ── (i) Job detail page: no escrow/pay UI for JOBs, hire banner, external apply ──
+  const detailSrc = readFileSync(new URL("../app/jobs/[id]/page.tsx", import.meta.url), "utf8");
+  check("detail: JOB shows salary, never the escrow line; hire banner + external Apply on company site exist",
+    detailSrc.includes("Salary & terms") && detailSrc.includes("Apply on company site") &&
+      detailSrc.includes("Hired —") && detailSrc.includes("No escrow, no milestones, no pay page on a hire"));
+  check("detail: accept button hires on JOB posts (no budget-midpoint language for jobs)",
+    detailSrc.includes("Accept — hire"));
+  check("detail: on-site escrow section is gated off HIRED jobs",
+    detailSrc.includes('job.status !== "HIRED"'));
+  const paySrc = readFileSync(new URL("../app/dashboard/customer/jobs/[id]/pay/page.tsx", import.meta.url), "utf8");
+  check("detail: pay page refuses JOB posts (redirects to the job page)",
+    paySrc.includes('job.type === "JOB"') && paySrc.includes("redirect(`/dashboard/customer/jobs/${job.id}`)"));
+  const custJobSrc2 = readFileSync(new URL("../app/dashboard/customer/jobs/[id]/page.tsx", import.meta.url), "utf8");
+  check("detail: customer job page shows a Hire box for JOBs, fund link gated off JOBs",
+    custJobSrc2.includes("Hire") && custJobSrc2.includes('job.type !== "JOB"') &&
+      custJobSrc2.includes("hireForJob"));
 }
 
 void main();

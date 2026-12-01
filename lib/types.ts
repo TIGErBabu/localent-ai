@@ -2,7 +2,7 @@
 // The demo data adapter (lib/store.ts) serves these; production swaps in Prisma.
 
 export type Role = "CUSTOMER" | "PRO" | "TALENT" | "ADMIN";
-export type JobStatus = "OPEN" | "ACCEPTED" | "SCHEDULED" | "IN_PROGRESS" | "COMPLETED" | "DISPUTED" | "CANCELLED";
+export type JobStatus = "OPEN" | "ACCEPTED" | "SCHEDULED" | "IN_PROGRESS" | "COMPLETED" | "DISPUTED" | "CANCELLED" | "HIRED";
 export type BidStatus = "PENDING" | "ACCEPTED" | "REJECTED" | "EXPIRED";
 export type MilestoneStatus = "UNFUNDED" | "HELD" | "RELEASED" | "REFUNDED";
 export type VerificationTier = "NONE" | "BASIC_ID" | "VERIFIED_PRO";
@@ -97,12 +97,45 @@ export interface CompanyProfile {
   serviceRadiusMiles: number; locationLat: number; locationLng: number; locationLabel: string;
   responseTimeHours: number; yearsInBusiness: number; createdAt: string;
 }
+// Phase F — a JOB post is a hire, not an escrowed engagement. A hired
+// JOB post carries status HIRED + who/when on the post itself (no new
+// table — Application + JobPost status, per the Phase F brief); the salary
+// range is the post's budgetMin/Max (annual, for JOB posts).
+export interface Hire {
+  jobId: string; talentId: string; hiredAt: string; // ISO timestamp
+  salaryMinCents: number; salaryMaxCents: number; // annual salary range, from the post
+}
+
+// Phase F — Tech job form fields. Employment type + work mode live on JOB
+// posts only; external listings reuse them too.
+export type EmploymentType = "FULL_TIME" | "PART_TIME";
+export type WorkMode = "REMOTE" | "ONSITE" | "HYBRID";
+export const EMPLOYMENT_TYPE_LABELS: Record<EmploymentType, string> = {
+  FULL_TIME: "Full-time",
+  PART_TIME: "Part-time",
+};
+export const WORK_MODE_LABELS: Record<WorkMode, string> = {
+  REMOTE: "Remote",
+  ONSITE: "On-site",
+  HYBRID: "Hybrid",
+};
+
 export interface JobPost {
   id: string; customerId: string; title: string; category: string; description: string;
   budgetMinCents: number; budgetMaxCents: number;
   locationLat: number; locationLng: number; locationLabel: string; // rounded public coords
   status: JobStatus; type: JobType; riskLevel: RiskLevel; preferredDate: string | null; matchedProLimit: number;
   contractTerms: ContractTerms | null; // Phase D: meaningful only when type = CONTRACT.
+  // Phase F — hire record (JOB posts only): who was hired, when. Null
+  // until a JOB application is accepted; the salary range is budgetMin/Max.
+  hiredTalentId: string | null; hiredAt: string | null; // ISO timestamp
+  // Phase F — external Tech listings (curated vacancies on other companies'
+  // sites): never escrowed, never applied to in-app — Apply redirects out.
+  isExternal: boolean; externalApplyUrl: string | null; externalCompany: string | null; externalSource: string | null;
+  // Phase F — JOB-post fields: salary is budgetMin/Max (annual); these
+  // carry the rest of the posting. All null on non-JOB posts.
+  employmentType: EmploymentType | null; workMode: WorkMode | null;
+  minExperienceYears: number | null; skillsArray: string[];
   completionCode: string | null; // DEMO MODE only: plaintext so the customer can read it. Production path leaves this null.
   completionCodeHash: string | null; // sha256 of the code — always set when a code is issued (production source of truth)
   completionRequestedAt: string | null; createdAt: string;
@@ -169,10 +202,12 @@ export interface DirectoryClaim {
 // from Bid on purpose — applications may carry no price yet ("interested,
 // discuss pay"), and bending bid-shaped money fields (commission,
 // milestones, expiry) around them would touch the proven escrow path.
-// Accepting one creates a real ACCEPTED Bid (see lib/phase-b.ts) and the
-// existing milestone/escrow flow runs unchanged from there. The resume is
-// NOT copied here — the employer reads it from the talent's profile, so
-// it stays current if the talent re-uploads.
+// Accepting one on a CONTRACT post creates a real ACCEPTED Bid (see
+// lib/phase-b.ts) and the existing milestone/escrow flow runs unchanged
+// from there; accepting one on a JOB post records a HIRE instead (Phase F
+// — lib/phase-f.ts): no bid, no milestones, no escrow, no pay page. The
+// resume is NOT copied here — the employer reads it from the talent's
+// profile, so it stays current if the talent re-uploads.
 export interface Application {
   id: string; jobId: string; talentId: string;
   coverNote: string; proposedAmountCents: number | null;

@@ -102,16 +102,19 @@ export function normalizeSearchText(s: string): string {
 // profiles already store lat/lng, so every scope is a distance or
 // bounding-box check against the Gainesville centre.
 export const GAINESVILLE_CENTER = { lat: 29.6516, lng: -82.3248 };
-export type SearchScope = "gainesville" | "25" | "50" | "ncfl" | "florida";
+export type SearchScope = "gainesville" | "25" | "50" | "ncfl" | "florida" | "usa";
 export const SEARCH_SCOPES: { value: SearchScope; label: string }[] = [
   { value: "gainesville", label: "Gainesville" },
   { value: "25", label: "Within 25 miles" },
   { value: "50", label: "Within 50 miles" },
   { value: "ncfl", label: "North Central Florida" },
   { value: "florida", label: "All of Florida" },
+  // Phase F: Tech search adds All of USA (direct posts + external
+  // listings are nationwide). Local stays Gainesville-first.
+  { value: "usa", label: "All of USA" },
 ];
 export function parseScope(raw: string | undefined): SearchScope {
-  return (["gainesville", "25", "50", "ncfl", "florida"] as SearchScope[]).includes(raw as SearchScope)
+  return (["gainesville", "25", "50", "ncfl", "florida", "usa"] as SearchScope[]).includes(raw as SearchScope)
     ? (raw as SearchScope)
     : "gainesville";
 }
@@ -125,8 +128,10 @@ export function scopeLabel(scope: SearchScope): string {
  */
 export function matchesScope(lat: number | null, lng: number | null, city: string, scope: SearchScope): boolean {
   if (lat == null || lng == null) {
-    return city.toLowerCase() === "gainesville" || scope === "florida";
+    return city.toLowerCase() === "gainesville" || scope === "florida" || scope === "usa";
   }
+  // Phase F: All of USA matches every point, wherever it is.
+  if (scope === "usa") return true;
   if (scope === "florida") return true;
   if (scope === "ncfl") return lat >= 29.0 && lat <= 30.4 && lng >= -83.2 && lng <= -81.7;
   const miles = haversineMiles(GAINESVILLE_CENTER.lat, GAINESVILLE_CENTER.lng, lat, lng);

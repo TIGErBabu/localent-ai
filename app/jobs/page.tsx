@@ -8,6 +8,7 @@ import { money } from "@/lib/utils";
 import { Empty, JobTypeBadge, RiskBadge, StatusPill } from "@/components/ui";
 import { JOB_TYPES } from "@/lib/phase-b";
 import { searchJobsInVertical, VERTICAL_META, verticalForJobType, visibleTalentProfiles, type Vertical } from "@/lib/verticals";
+import { postFormRouteForType } from "@/lib/phase-f";
 import type { JobType } from "@/lib/types";
 
 export const metadata: Metadata = {
@@ -47,7 +48,10 @@ export default async function JobsBrowsePage({
         : "GIG";
   const vertical = verticalForJobType(type);
   const category = (sp.category ?? "").trim();
-  const scope = parseScope(sp.scope);
+  // Phase F: Tech search defaults to All of USA (direct posts + external
+  // listings are nationwide); Local and Freelance stay Gainesville-first.
+  const defaultScope = vertical === "tech" ? "usa" : "gainesville";
+  const scope = sp.scope ? parseScope(sp.scope) : defaultScope;
 
   const sorted = searchJobsInVertical(store, vertical, { q, category, scope, viewer });
   const meta = VERTICAL_META[vertical];
@@ -62,7 +66,7 @@ export default async function JobsBrowsePage({
           {vertical === "freelance" &&
             "Multi-week contracts — pros bid, talent applies, and a real contract is signed on acceptance, escrowed 30/70 like any other post."}
           {vertical === "tech" &&
-            "Employment-style posts — talent applies with a resume on file. Employers search by skill and invite the people they like."}
+            "Employment-style posts — talent applies with a resume on file. Employers search by skill and invite the people they like. A hire is agreed directly — no escrow on a salary. External vacancies redirect to the company's own opening."}
         </p>
       </section>
 
@@ -110,7 +114,7 @@ export default async function JobsBrowsePage({
           </select>
         </div>
         <button type="submit" className="btn-action">Search</button>
-        {(q || category || scope !== "gainesville") && (
+        {(q || category || scope !== defaultScope) && (
           <Link href={`/jobs?type=${type}`} className="btn-ghost">Clear</Link>
         )}
       </form>
@@ -132,13 +136,14 @@ export default async function JobsBrowsePage({
             <Link key={j.id} href={`/jobs/${j.id}?v=${vertical}`} className="card group p-5 transition hover:border-trust">
               <div className="flex items-start justify-between gap-3">
                 <p className="font-bold text-slate-900">{j.title}</p>
-                <span className="flex shrink-0 gap-1.5"><JobTypeBadge type={j.type} />{j.type === "GIG" && <RiskBadge riskLevel={j.riskLevel} />}<StatusPill status={j.status} /></span>
+                <span className="flex shrink-0 gap-1.5"><JobTypeBadge type={j.type} />{j.type === "GIG" && <RiskBadge riskLevel={j.riskLevel} />}{j.isExternal && <span className="inline-flex rounded-full bg-violet-100 px-2.5 py-0.5 text-xs font-bold text-violet-800">External</span>}<StatusPill status={j.status} /></span>
               </div>
               <p className="mt-2 line-clamp-2 text-sm text-slate-500">{j.description}</p>
               <p className="mt-3 text-sm text-slate-600">
-                {categoryLabel(j.category)} · {j.locationLabel}
-                <br />Budget {money(j.budgetMinCents)}{j.budgetMinCents !== j.budgetMaxCents ? `–${money(j.budgetMaxCents)}` : ""}
-                {j.type === "JOB" && " · Talent applies with resume"}
+                {j.isExternal && j.externalCompany ? `${j.externalCompany} · ` : ""}{categoryLabel(j.category)} · {j.locationLabel}
+                <br />{j.type === "JOB" ? <>Salary {money(j.budgetMinCents)}{j.budgetMinCents !== j.budgetMaxCents ? `–${money(j.budgetMaxCents)}` : ""} / yr</> : <>Budget {money(j.budgetMinCents)}{j.budgetMinCents !== j.budgetMaxCents ? `–${money(j.budgetMaxCents)}` : ""}</>}
+                {j.type === "JOB" && !j.isExternal && " · Talent applies with resume"}
+                {j.isExternal && " · External vacancy — Apply on company site"}
                 {j.type === "CONTRACT" && " · Pros bid, talent applies — contract on acceptance"}
                 {j.type === "GIG" && j.riskLevel === "SIMPLE" && " · Open to anyone — take it in one click"}
                 {j.type === "GIG" && j.riskLevel === "LICENSED" && " · Verified pros bid"}
@@ -154,10 +159,9 @@ export default async function JobsBrowsePage({
       <section className="rounded-3xl bg-trust px-6 py-8 text-center text-white">
         <h2 className="text-xl font-extrabold tracking-tight">Hiring or need something done?</h2>
         <p className="mx-auto mt-1 max-w-lg text-sm text-white/85">
-          Post a gig, a contract or a job — matched pros and talent are alerted instantly, and
-          milestone escrow holds the money until the work is confirmed done.
+          Post a gig, a contract or a job — matched pros and talent are alerted instantly{type === "JOB" ? ", and a hire is agreed directly with the person you choose" : ", and milestone escrow holds the money until the work is confirmed done"}.
         </p>
-        <Link href={`/dashboard/customer/jobs/new?type=${type}`} className="btn-action mt-4">Post a {type === "GIG" ? "gig" : type === "CONTRACT" ? "contract" : "job"}</Link>
+        <Link href={postFormRouteForType(type)} className="btn-action mt-4">Post a {type === "GIG" ? "gig" : type === "CONTRACT" ? "contract" : "job"}</Link>
       </section>
     </div>
   );

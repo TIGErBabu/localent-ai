@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { requireRole } from "@/lib/session";
 import { findJob, acceptedBid, milestonesForJob, proName } from "@/lib/store";
 import { milestoneShare, money } from "@/lib/utils";
@@ -13,6 +13,10 @@ export default async function CustomerPayPage({ params, searchParams }: { params
   const sp = await searchParams;
   const job = findJob(id);
   if (!job || job.customerId !== user.id) notFound();
+  // Phase F: a JOB post is a hire, not escrowed work — there is no pay
+  // page for it. Accepting an application hires the person; salary is
+  // agreed directly and paid off-platform.
+  if (job.type === "JOB") redirect(`/dashboard/customer/jobs/${job.id}`);
   const bid = acceptedBid(job.id);
   const milestones = milestonesForJob(job.id);
   return (

@@ -3,9 +3,7 @@ import { getSessionUser } from "@/lib/session";
 import { adapter, db, matchProsForJob, matchTalentForJob, notify } from "@/lib/store";
 import { canViewJob } from "@/lib/policy";
 import { parseJobType } from "@/lib/phase-b";
-import { parseContractTerms } from "@/lib/phase-d";
-import { nowIso, roundCoord, uid } from "@/lib/utils";
-import { config, resolveRiskLevelForPost } from "@/lib/config";
+import { createJobPostInStore } from "@/lib/phase-f";
 
 // GET /api/jobs?category=plumbing — OPEN jobs are public in approximate form;
 // anything else requires a session and passes the resource policy (blueprint 4.3).
@@ -28,30 +26,52 @@ export async function POST(req: NextRequest) {
   if (user.role !== "CUSTOMER") return NextResponse.json({ error: "forbidden" }, { status: 403 });
   const body = await req.json().catch(() => null);
   if (!body?.title || !body?.category || !body?.streetAddress) return NextResponse.json({ error: "title, category, streetAddress required" }, { status: 400 });
-  const jobId = uid("job");
   const type = parseJobType(body?.type);
-  const riskLevel = resolveRiskLevelForPost(String(body.category), body?.riskLevel);
-  // Phase D: CONTRACT posts may carry contract terms (body.contractTerms
-  // object — durationWeeks, rateType, rateAmountCents, startDate, renewal).
-  let contractTerms = null;
-  if (type === "CONTRACT") {
-    const parsed = parseContractTerms((body?.contractTerms ?? null) as Record<string, unknown> | null);
-    if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
-    contractTerms = parsed.terms;
-  }
-  const job = {
-    id: jobId, customerId: user.id, title: String(body.title), category: String(body.category),
-    description: String(body.description ?? ""), budgetMinCents: Number(body.budgetMinCents ?? 0), budgetMaxCents: Number(body.budgetMaxCents ?? 0),
-    locationLat: roundCoord(29.6516), locationLng: roundCoord(-82.3248), locationLabel: `${config.metro} (approx.)`,
-    status: "OPEN" as const, type, riskLevel, contractTerms, preferredDate: body.preferredDate ?? null, matchedProLimit: config.matchedProLimit,
-    completionCode: null, completionCodeHash: null, completionRequestedAt: null, createdAt: nowIso(),
+  // Phase F: one creation path for forms and API alike — per-type rules
+  // (categories, budget vs salary, contract terms only on Freelance)
+  // are enforced in createJobPostInStore.
+  const numOrNull = (v: unknown): number | null => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? n : null;
   };
-  db().jobPosts.push(job);
-  db().jobPrivateDetails.push({ jobId, streetAddress: String(body.streetAddress), unit: body.unit ?? null, zip: String(body.zip ?? ""), accessNotes: body.accessNotes ?? null });
+  const created = createJobPostInStore(db(), user, {
+    type,
+    title: String(body.title),
+    category: String(body.category),
+    description: String(body.description ?? ""),
+    budgetMinDollars: numOrNull(body.budgetMinCents ? Number(body.budgetMinCents) / 100 : body.budgetMinDollars),
+    budgetMaxDollars: numOrNull(body.budgetMaxCents ? Number(body.budgetMaxCents) / 100 : body.budgetMaxDollars),
+    salaryMinDollars: numOrNull(body.salaryMinCents ? Number(body.salaryMinCents) / 100 : body.salaryMinDollars),
+    salaryMaxDollars: numOrNull(body.salaryMaxCents ? Number(body.salaryMaxCents) / 100 : body.salaryMaxDollars),
+    riskLevelChoice: body?.riskLevel ? String(body.riskLevel) : null,
+    locationLabel: body?.locationLabel ? String(body.locationLabel) : null,
+    preferredDate: body.preferredDate ?? null,
+    streetAddress: String(body.streetAddress),
+    unit: body.unit ?? null,
+    zip: String(body.zip ?? ""),
+    accessNotes: body.accessNotes ?? null,
+    contractTermsRaw:
+      type === "CONTRACT" && body?.contractTerms
+        ? {
+            durationWeeks: body.contractTerms.durationWeeks != null ? String(body.contractTerms.durationWeeks) : null,
+            rateType: body.contractTerms.rateType ?? null,
+            rateAmountDollars: body.contractTerms.rateAmountCents != null ? String(Number(body.contractTerms.rateAmountCents) / 100) : null,
+            startDate: body.contractTerms.startDate ?? null,
+            renewal: body.contractTerms.renewal ? "on" : null,
+          }
+        : null,
+    employmentType: body?.employmentType ? String(body.employmentType) : null,
+    workMode: body?.workMode ? String(body.workMode) : null,
+    minExperienceYears: body?.minExperienceYears != null ? Number(body.minExperienceYears) : null,
+    skills: Array.isArray(body?.skills) ? body.skills.join(", ") : String(body?.skills ?? ""),
+  });
+  if (!created.ok) return NextResponse.json({ error: created.error }, { status: 400 });
+  const job = created.job;
+  const jobId = job.id;
   const matched = type !== "JOB" ? matchProsForJob(job) : [];
   for (const m of matched) notify(m.profile.userId, "NEW_LEAD", `New ${job.category} lead near ${job.locationLabel}: ${job.title}`, jobId);
   // Phase C: SIMPLE gigs are open to anyone — matched talent are alerted too.
-  const matchedTalent = type !== "GIG" || riskLevel === "SIMPLE" ? matchTalentForJob(job) : [];
+  const matchedTalent = type !== "GIG" || job.riskLevel === "SIMPLE" ? matchTalentForJob(job) : [];
   for (const m of matchedTalent) notify(m.profile.userId, "NEW_LEAD", `New ${job.category} post near ${job.locationLabel}: ${job.title}`, jobId);
   try {
     await adapter.flush();
