@@ -123,6 +123,10 @@ import {
   reopenJobPostInStore,
 } from "../lib/close-controls";
 import {
+  decideMiddlewareAuth,
+  isActionRequest,
+} from "../lib/middleware-routing";
+import {
   bidGateReason,
   budgetMidpointCents,
   computeLadderState,
@@ -205,7 +209,7 @@ import {
   visiblePendingClaimListingIds,
   visibleTalentProfiles,
 } from "../lib/verticals";
-import type { JobPost, StoreData } from "../lib/types";
+import type { JobPost, JobStatus, StoreData } from "../lib/types";
 
 // The adapter refuses to hydrate without a DATABASE_URL; the fake factory
 // below means it is never actually used to connect.
@@ -1192,6 +1196,7 @@ async function main() {
   gatewayLeakTests();
   fixesRoundTests();
   closeControlsTests();
+  middlewareActionTests();
   if (failures > 0) {
     console.error(`\n${failures} check(s) FAILED`);
     process.exit(1);
@@ -3540,7 +3545,7 @@ function closeControlsTests() {
       const j3 = c3.ok ? c3.job : (null as unknown as JobPost);
       j3.status = "COMPLETED";
       const r = adminRemoveJobPostInStore(s3, j3, admin);
-      return r.ok && j3.status === "CLOSED";
+      return r.ok && (j3.status as JobStatus) === "CLOSED";
     })());
   check("remove: HELD escrow blocks admin remove (escrow-held), post stays OPEN",
     (() => {
@@ -3568,10 +3573,11 @@ function closeControlsTests() {
   check("remove: admin removes an external listing → CLOSED (and it was OPEN + external before)",
     extCreated.ok && extCreated.job.isExternal && extCreated.job.status === "OPEN" &&
       adminRemoveJobPostInStore(adminStore, extCreated.job, admin).ok &&
-      extCreated.job.status === "CLOSED",
+      (extCreated.job.status as JobStatus) === "CLOSED",
     extCreated.ok ? "" : extCreated.error);
+  const extId = extCreated.ok ? extCreated.job.id : "";
   check("remove: a removed external listing leaves Tech browse",
-    !searchJobsInVertical(adminStore, "tech", { scope: "usa" }).some((j) => j.id === extCreated.job.id));
+    !searchJobsInVertical(adminStore, "tech", { scope: "usa" }).some((j) => j.id === extId));
 
   // ── (d) Wiring — actions, audit, UI ───────────────────────────────────────
   check("remove (source): admin action writes an audit entry (REMOVE_JOB) on removal",
@@ -3595,6 +3601,93 @@ function closeControlsTests() {
   check("close (source): no hard delete of job posts anywhere in the app",
     !/deleteJob|removeJobPost|jobPosts\.splice|deleteMany\(\{\s*where:\s*\{\s*id:.*job/s.test(
       src("../app/actions.ts") + src("../lib/close-controls.ts") + src("../lib/store.ts")));
+}
+
+// ─── Part 21: middleware — expired-token action POSTs pass through ──────────
+// Live 2026-12-01: a Close-post click 15 minutes after sign-in — exactly at
+// access-token expiry — crashed the dashboard with "Application error: a
+// client-side exception has occurred" instead of closing the post. The
+// close controls were not at fault: middleware.ts redirected EVERY request
+// with an expired access token to /api/auth/refresh (GET-only route), and a
+// redirect response is not a valid server-action result, so the action
+// dispatcher threw. Any server action submitted after the 15-minute token
+// expires crashes the same way. The fix (lib/middleware-routing.ts):
+// action submissions always pass through — the action itself handles the
+// missing session (me()/requireRole() redirect to /login, which the
+// dispatcher handles as a normal client navigation) — while GET navigations
+// keep the refresh redirect, which is what renews their session (fetch
+// follows the chain through /api/auth/refresh and lands on the page's
+// payload with a fresh token).
+function middlewareActionTests() {
+  console.log("Part 21: middleware — expired-token action POSTs pass through, GETs still refresh-redirect:");
+  const src = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+  const req = (method: string, headers: Record<string, string> = {}) => ({
+    method,
+    headers: new Headers(headers),
+  });
+  const expired = { hasValidClaims: false, roleMatches: false };
+  const decide = (over: Record<string, unknown>) =>
+    decideMiddlewareAuth({ isAction: false, hasValidClaims: false, roleMatches: false, hasRefreshCookie: false, ...over });
+
+  // ── (a) The crash case, pinned at the decision ────────────────────────────
+  check("middleware: expired-token action POST with a live refresh cookie PASSES (no redirect — the crash)",
+    decide({ isAction: true, hasRefreshCookie: true }).action === "pass");
+  check("middleware: missing-session action POST with no refresh cookie PASSES (no redirect)",
+    decide({ isAction: true, hasRefreshCookie: false }).action === "pass");
+  check("middleware: fresh-session action POST passes (the normal case)",
+    decide({ isAction: true, hasValidClaims: true, roleMatches: true }).action === "pass");
+  check("middleware: wrong-role action POST passes through (the action's own ownership/role guards apply, not middleware)",
+    decide({ isAction: true, hasValidClaims: true, roleMatches: false }).action === "pass");
+
+  // ── (b) GET navigations keep the refresh flow ─────────────────────────────
+  check("middleware: expired-token GET navigation with a refresh cookie still REDIRECTS to refresh",
+    (() => {
+      const o = decide({ ...expired, hasRefreshCookie: true });
+      return o.action === "redirect" && o.to === "refresh";
+    })());
+  check("middleware: expired-token GET navigation with no refresh cookie REDIRECTS to login",
+    (() => {
+      const o = decide({ ...expired, hasRefreshCookie: false });
+      return o.action === "redirect" && o.to === "login";
+    })());
+  check("middleware: valid-token GET, role matches → pass",
+    decide({ hasValidClaims: true, roleMatches: true }).action === "pass");
+  check("middleware: valid-token GET, role mismatch → redirect login",
+    (() => {
+      const o = decide({ hasValidClaims: true, roleMatches: false });
+      return o.action === "redirect" && o.to === "login";
+    })());
+
+  // ── (c) What counts as an action ──────────────────────────────────────────
+  check("middleware: POST with Next-Action header is an action",
+    isActionRequest(req("POST", { "next-action": "abc123" })));
+  check("middleware: plain POST with no Next-Action header is still an action (no-JS form submit)",
+    isActionRequest(req("POST")));
+  check("middleware: GET with only an RSC header is NOT an action (refresh redirect must still apply)",
+    !isActionRequest(req("GET", { rsc: "1" })));
+  check("middleware: GET with only Next-Router-State-Tree is NOT an action",
+    !isActionRequest(req("GET", { "next-router-state-tree": "%5B%5D" })));
+  check("middleware: plain GET is NOT an action",
+    !isActionRequest(req("GET")));
+  check("middleware: GET carrying a Next-Action header is treated as an action (header wins)",
+    isActionRequest(req("GET", { "next-action": "abc123" })));
+
+  // ── (d) Wiring — middleware uses the decision, actions handle auth ───────
+  const mw = src("../middleware.ts");
+  check("middleware (source): middleware.ts routes through decideMiddlewareAuth + isActionRequest from lib/middleware-routing",
+    mw.includes('from "@/lib/middleware-routing"') &&
+      mw.includes("decideMiddlewareAuth({") &&
+      mw.includes("isActionRequest(req)"));
+  check("middleware (source): the refresh redirect happens only on the decision's refresh outcome (exactly one refresh-URL construction)",
+    mw.includes('outcome.to === "refresh"') &&
+      mw.split('new URL("/api/auth/refresh"').length - 1 === 1);
+  check("middleware (source): helper is pure + Edge-safe (lib/middleware-routing.ts imports nothing)",
+    !/^import\s/m.test(src("../lib/middleware-routing.ts")));
+  check("middleware (source): the action side handles a missing session — me()/requireRole() redirect to /login",
+    src("../lib/session.ts").includes('redirect("/login")'));
+  check("middleware (source): close action goes through me() (so an expired token now lands on /login, not the crash page)",
+    src("../app/actions.ts").includes("export async function closeJobAction") &&
+      /export async function closeJobAction[\s\S]*?const user = await me\(\)/.test(src("../app/actions.ts")));
 }
 
 void main();
