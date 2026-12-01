@@ -1,8 +1,8 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { adapter, db } from "@/lib/store";
-import { config, categoryLabel } from "@/lib/config";
-import { VERTICAL_META, searchJobsInVertical, verticalCounts } from "@/lib/verticals";
+import { config, categoryLabel, roleTypeaheadOptions } from "@/lib/config";
+import { VERTICAL_META, searchJobsInVertical, verticalCounts, visibleTalentProfiles } from "@/lib/verticals";
 import { money } from "@/lib/utils";
 import PillSearch from "@/components/PillSearch";
 import { Empty, Icon, JobTypeBadge } from "@/components/ui";
@@ -22,6 +22,13 @@ export default async function TechLandingPage() {
   const store = db();
   const counts = verticalCounts(store, null);
   const jobs = searchJobsInVertical(store, "tech", {}).slice(0, 4);
+  // Fixes round: PillSearch typeahead suggestions — open tech jobs first
+  // (with counts), then roles real visible talent has.
+  const roleOptions = roleTypeaheadOptions(
+    searchJobsInVertical(store, "tech", { scope: "usa" }),
+    visibleTalentProfiles(store, null),
+    "tech",
+  );
 
   return (
     <div className="space-y-14">
@@ -37,7 +44,7 @@ export default async function TechLandingPage() {
             matching — early profiles get seen first when employers start hiring here.
           </p>
           <div className="mt-8">
-            <PillSearch vertical="tech" />
+            <PillSearch vertical="tech" roleOptions={roleOptions} />
           </div>
           <div className="mt-8 flex flex-wrap gap-3">
             <Link href="/register/talent?source=tech-priority" className="btn-action">

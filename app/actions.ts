@@ -13,7 +13,7 @@ import { takeGigInStore, bidGateReason } from "@/lib/phase-c";
 import { completeContractForJob, endContractInStore, maybeCreateContract, parseAvailability, parseContractTerms, respondInvitationInStore, sendInvitationInStore, terminateContractForJob } from "@/lib/phase-d";
 import { createExternalListingInStore, createJobPostInStore, parseTalentIntake, resolveRoleCategory } from "@/lib/phase-f";
 import { canChat, isJobCustomer, isJobPro } from "@/lib/policy";
-import { computeSplit, maskContacts, milestoneShare, money, nowIso, roundCoord, slugify, uid, GAINESVILLE_CENTER } from "@/lib/utils";
+import { computeSplit, maskContacts, milestoneShare, money, normalizeWebsite, nowIso, roundCoord, slugify, uid, GAINESVILLE_CENTER } from "@/lib/utils";
 import { deleteResumeFile, uploadEvidence, uploadResume, validateEvidenceFile, validateResumeFile } from "@/lib/storage";
 import { config, mergeTalentCategories, resolveRiskLevelForPost } from "@/lib/config";
 import { chargeToEscrow, createConnectAccount, createConnectAccountLink, getStripe, refundPaymentIntent, resolvePayoutDestination, runBackgroundCheck, sendSms, stripeKeyKind, transferToPro } from "@/lib/adapters";
@@ -88,7 +88,7 @@ export async function registerProAction(fd: FormData) {
   let slug = slugify(business); let i = 2;
   while (db().companyProfiles.some((p) => p.slug === slug)) slug = `${slugify(business)}-${i++}`;
   db().companyProfiles.push({
-    id: uid("cp"), userId: user.id, businessName: business, slug, skillsArray: [s(fd, "category") || "handyman"],
+    id: uid("cp"), userId: user.id, businessName: business, slug, website: normalizeWebsite(s(fd, "website")), skillsArray: [s(fd, "category") || "handyman"],
     bio: s(fd, "bio") || null, portfolioUrls: [], isVerified: false, verificationTier: "NONE",
     backgroundCheckStatus: null, licenceNumber: null, licenceTrade: null, licenceState: null,
     serviceRadiusMiles: 25, locationLat: 29.6516, locationLng: -82.3248, locationLabel: config.metro,
@@ -983,6 +983,9 @@ export async function updateProfileAction(fd: FormData) {
   if (!p) redirect("/dashboard/pro");
   p.businessName = s(fd, "businessName") || p.businessName;
   p.bio = s(fd, "bio") || p.bio;
+  // Fixes round: website is optional and clearing is allowed — a blank
+  // field removes the link from the storefront and cards.
+  p.website = normalizeWebsite(s(fd, "website"));
   p.skillsArray = fd.getAll("skills").map(String).filter(Boolean);
   p.serviceRadiusMiles = n(fd, "radius") || p.serviceRadiusMiles;
   p.responseTimeHours = n(fd, "responseTime") || p.responseTimeHours;

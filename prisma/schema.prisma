@@ -203,6 +203,7 @@ model CompanyProfile {
   user                 User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   businessName         String           @map("business_name")
   slug                 String           @unique
+  website              String? // Fixes round: the business's own site, shown on cards + storefront when set
   skillsArray          String[]         @map("skills_array")
   bio                  String?
   portfolioUrls        String[]         @map("portfolio_urls")

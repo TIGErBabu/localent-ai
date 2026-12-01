@@ -82,6 +82,13 @@ export default async function ProStorefrontPage({
             <p className="mt-1 text-sm text-slate-500">
               {profile.locationLabel} · On Localent since {fmtDate(profile.createdAt)}
             </p>
+            {profile.website && (
+              <p className="mt-2 text-sm">
+                <a href={profile.website} target="_blank" rel="noreferrer" className="font-semibold text-trust hover:underline">
+                  Website ↗
+                </a>
+              </p>
+            )}
           </div>
           <Link href={quoteHref} className="btn-action">Request a quote</Link>
         </div>

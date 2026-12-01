@@ -91,7 +91,7 @@ export interface User {
   role: Role; name: string; phoneNumber: string | null; phoneVerified: boolean; createdAt: string;
 }
 export interface CompanyProfile {
-  id: string; userId: string; businessName: string; slug: string; skillsArray: string[];
+  id: string; userId: string; businessName: string; slug: string; website: string | null; skillsArray: string[];
   bio: string | null; portfolioUrls: string[]; isVerified: boolean; verificationTier: VerificationTier;
   backgroundCheckStatus: string | null; licenceNumber: string | null; licenceTrade: string | null; licenceState: string | null;
   serviceRadiusMiles: number; locationLat: number; locationLng: number; locationLabel: string;

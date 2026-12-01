@@ -100,7 +100,7 @@ export default async function ServiceCategoryPage({
               if (entry.kind === "pro") {
                 const { profile, rating } = entry;
                 return (
-                  <Link key={`pro-${profile.id}`} href={`/pros/${profile.slug}`} className="card group p-5 transition hover:border-trust">
+                  <div key={`pro-${profile.id}`} className="card group p-5 transition hover:border-trust">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="font-bold text-slate-900">{profile.businessName}</h3>
                       <TierBadge tier={profile.verificationTier} />
@@ -112,10 +112,17 @@ export default async function ServiceCategoryPage({
                     <p className="mt-3 text-sm text-slate-500">
                       {profile.locationLabel} · Responds in ~{profile.responseTimeHours}h · {profile.yearsInBusiness} yrs in business
                     </p>
-                    <span className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-trust group-hover:underline">
-                      View storefront <Icon name="arrow" className="h-4 w-4" />
-                    </span>
-                  </Link>
+                    <div className="mt-3 flex flex-wrap items-center gap-3">
+                      <Link href={`/pros/${profile.slug}`} className="inline-flex items-center gap-1 text-sm font-semibold text-trust group-hover:underline">
+                        View storefront <Icon name="arrow" className="h-4 w-4" />
+                      </Link>
+                      {profile.website && (
+                        <a href={profile.website} target="_blank" rel="noreferrer" className="text-sm font-semibold text-trust hover:underline">
+                          Website ↗
+                        </a>
+                      )}
+                    </div>
+                  </div>
                 );
               }
               if (entry.kind === "talent") {
@@ -148,8 +155,17 @@ export default async function ServiceCategoryPage({
                   </div>
                   <p className="mt-2 text-sm text-slate-500">
                     {listing.area ?? listing.address ?? listing.city}, {listing.state}
-                    {listing.phone ? ` · ${listing.phone}` : ""}
                   </p>
+                  {(listing.phone || listing.website) && (
+                    <div className="mt-2 flex flex-wrap gap-3 text-sm">
+                      {listing.phone && <a href={`tel:${listing.phone.replace(/[^0-9+]/g, "")}`} className="font-semibold text-trust hover:underline">{listing.phone}</a>}
+                      {listing.website && (
+                        <a href={listing.website} target="_blank" rel="noreferrer" className="font-semibold text-trust hover:underline">
+                          Website ↗
+                        </a>
+                      )}
+                    </div>
+                  )}
                   <p className="mt-2 text-xs text-slate-500">{DIRECTORY_NO_ESCROW_NOTE}</p>
                   <Link href="/directory" className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-trust hover:underline">
                     Own this business? Claim it <Icon name="arrow" className="h-4 w-4" />

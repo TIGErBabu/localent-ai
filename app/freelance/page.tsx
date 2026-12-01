@@ -1,8 +1,8 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { adapter, db } from "@/lib/store";
-import { config, categoryLabel } from "@/lib/config";
-import { VERTICAL_META, searchJobsInVertical, verticalCounts } from "@/lib/verticals";
+import { config, categoryLabel, roleTypeaheadOptions } from "@/lib/config";
+import { VERTICAL_META, searchJobsInVertical, verticalCounts, visibleTalentProfiles } from "@/lib/verticals";
 import { money } from "@/lib/utils";
 import PillSearch from "@/components/PillSearch";
 import { Empty, Icon, JobTypeBadge } from "@/components/ui";
@@ -20,6 +20,13 @@ export default async function FreelanceLandingPage() {
   const store = db();
   const counts = verticalCounts(store, null);
   const contracts = searchJobsInVertical(store, "freelance", {}).slice(0, 4);
+  // Fixes round: PillSearch typeahead suggestions — open contracts first
+  // (with counts), then roles real visible talent has.
+  const roleOptions = roleTypeaheadOptions(
+    searchJobsInVertical(store, "freelance", { scope: "usa" }),
+    visibleTalentProfiles(store, null),
+    "freelance",
+  );
 
   return (
     <div className="space-y-14">
@@ -36,11 +43,14 @@ export default async function FreelanceLandingPage() {
             paid through milestone escrow.
           </p>
           <div className="mt-8">
-            <PillSearch vertical="freelance" />
+            <PillSearch vertical="freelance" roleOptions={roleOptions} />
           </div>
           <div className="mt-8 flex flex-wrap gap-3">
             <Link href="/register/talent?source=freelance-founding" className="btn-action">
               Join as a Founding Freelancer
+            </Link>
+            <Link href="/register/talent?source=freelance-priority" className="btn-ghost !border-white/40 !bg-white/10 !text-white hover:!border-white">
+              Upload Resume for Priority Matching
             </Link>
             <Link href="/dashboard/customer/jobs/new/freelance" className="btn-ghost !border-white/40 !bg-white/10 !text-white hover:!border-white">
               Post a Project Brief
@@ -91,6 +101,44 @@ export default async function FreelanceLandingPage() {
             ))}
           </div>
         )}
+      </section>
+
+      {/* How priority matching works — same resume engine as Tech, adapted
+          for Freelance: a contract is paid through milestone escrow, unlike
+          a Tech hire, which is off-platform salary. */}
+      <section className="card p-6 md:p-8">
+        <h2 className="text-2xl font-extrabold tracking-tight text-slate-900">How priority matching works</h2>
+        <p className="mt-1 text-slate-500">
+          No spray-and-pray applications. Your profile carries your roles, skills and resume — clients
+          search by skill and invite you to apply.
+        </p>
+        <ol className="mt-6 grid gap-6 md:grid-cols-3">
+          <li>
+            <span className="grid h-10 w-10 place-items-center rounded-full bg-trust font-extrabold text-white">1</span>
+            <h3 className="mt-3 font-bold text-slate-900">Upload your resume</h3>
+            <p className="mt-1 text-sm text-slate-500">
+              Create your talent profile, pick your roles and stacks, and upload your resume. It stays
+              private until you apply to a brief.
+            </p>
+          </li>
+          <li>
+            <span className="grid h-10 w-10 place-items-center rounded-full bg-trust font-extrabold text-white">2</span>
+            <h3 className="mt-3 font-bold text-slate-900">Get matched first</h3>
+            <p className="mt-1 text-sm text-slate-500">
+              Early-access profiles are matched first when a new brief opens in your stack — and clients
+              can invite you directly.
+            </p>
+          </li>
+          <li>
+            <span className="grid h-10 w-10 place-items-center rounded-full bg-trust font-extrabold text-white">3</span>
+            <h3 className="mt-3 font-bold text-slate-900">Apply, get hired</h3>
+            <p className="mt-1 text-sm text-slate-500">
+              Apply with your resume on file. When you&apos;re picked, a contract is signed and the first
+              period is paid through milestone escrow — 30% up front, the balance on completion. Freelance
+              pay runs through Localent, not off-platform like a Tech hire.
+            </p>
+          </li>
+        </ol>
       </section>
 
       {/* How contracts work */}

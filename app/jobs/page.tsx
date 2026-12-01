@@ -2,10 +2,11 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { adapter, db } from "@/lib/store";
 import { getSessionUser } from "@/lib/session";
-import { categoryLabel, config, talentCategoryOptions } from "@/lib/config";
+import { categoryLabel, config, roleTypeaheadOptions } from "@/lib/config";
 import { parseScope, scopeLabel, SEARCH_SCOPES } from "@/lib/utils";
 import { money } from "@/lib/utils";
 import { Empty, JobTypeBadge, RiskBadge, StatusPill } from "@/components/ui";
+import RoleTypeahead from "@/components/RoleTypeahead";
 import { JOB_TYPES } from "@/lib/phase-b";
 import { searchJobsInVertical, VERTICAL_META, verticalForJobType, visibleTalentProfiles, type Vertical } from "@/lib/verticals";
 import { postFormRouteForType } from "@/lib/phase-f";
@@ -55,6 +56,15 @@ export default async function JobsBrowsePage({
 
   const sorted = searchJobsInVertical(store, vertical, { q, category, scope, viewer });
   const meta = VERTICAL_META[vertical];
+  // Fixes round: the category filter is a typeahead, not a dropdown.
+  // Suggestions come from ALL open posts in the vertical (scope-free, so
+  // the count is the vertical's open jobs) + the viewer's visible talent
+  // profiles — roles with nothing behind them are never suggested.
+  const roleOptions = roleTypeaheadOptions(
+    searchJobsInVertical(store, vertical, { scope: "usa", viewer }),
+    visibleTalentProfiles(store, viewer),
+    vertical,
+  );
 
   return (
     <div className="space-y-8">
@@ -98,12 +108,14 @@ export default async function JobsBrowsePage({
         </div>
         <div className="lg:w-60">
           <label className="label" htmlFor="jobs-category">Category</label>
-          <select id="jobs-category" name="category" defaultValue={category} className="input">
-            <option value="">All categories</option>
-            {talentCategoryOptions(visibleTalentProfiles(store, viewer), vertical).map((c) => (
-              <option key={c.slug} value={c.slug}>{c.label}</option>
-            ))}
-          </select>
+          <RoleTypeahead
+            id="jobs-category"
+            name="category"
+            defaultSlug={category}
+            defaultLabel={category ? categoryLabel(category) : ""}
+            suggestions={roleOptions}
+            placeholder="All categories — type to filter"
+          />
         </div>
         <div className="lg:w-56">
           <label className="label" htmlFor="jobs-scope">Where</label>

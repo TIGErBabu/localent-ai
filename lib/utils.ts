@@ -88,6 +88,17 @@ export function maskContacts(text: string): { text: string; flagged: boolean } {
 export function roundCoord(n: number): number { return Math.round(n * 100) / 100; } // ~0.5mi public rounding
 export function slugify(s: string): string { return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, ""); }
 
+// Fixes round: pro website normalization. A bare domain ("acmeplumbing.com")
+// is stored as https://acmeplumbing.com; a value with any scheme is kept
+// as typed; blank clears to null. Used by pro registration + profile edit
+// so the stored value is always a clickable link or null, never "".
+export function normalizeWebsite(raw: string | undefined | null): string | null {
+  const v = (raw ?? "").trim();
+  if (!v) return null;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) return v;
+  return `https://${v}`;
+}
+
 // Search text normalization: "AI Engineer", "ai-engineer" and "ai engineer"
 // must all match each other — lowercase, hyphens/underscores become spaces,
 // whitespace collapses. Used for talent search (skills, headline, custom

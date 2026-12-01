@@ -2,6 +2,9 @@ import { requireRole } from "@/lib/session";
 import { postJobAction } from "@/app/actions";
 import { CustomerNav } from "@/components/DashNav";
 import { POST_FORM_CONFIGS } from "@/lib/phase-f";
+import { adapter, db } from "@/lib/store";
+import { roleTypeaheadOptions } from "@/lib/config";
+import { searchJobsInVertical, visibleTalentProfiles } from "@/lib/verticals";
 
 // Phase F: the Tech job form — one of three separate posting pages. A
 // job is a hire, not escrowed work, so this form has a SALARY range
@@ -14,9 +17,19 @@ export default async function NewJobPostPage({
 }: {
   searchParams: Promise<{ error?: string }>;
 }) {
-  await requireRole("CUSTOMER");
+  const viewer = await requireRole("CUSTOMER");
   const sp = await searchParams;
   const cfg = POST_FORM_CONFIGS.tech;
+  // Fixes round: the role typeahead suggests the 15 built-in tech roles
+  // AND the custom roles real talent actually has (same source as the
+  // browse typeahead) — an employer can now post the role a talent typed.
+  await adapter.ensureReady();
+  const store = db();
+  const customRoleOptions = roleTypeaheadOptions(
+    searchJobsInVertical(store, "tech", { scope: "usa" }),
+    visibleTalentProfiles(store, viewer),
+    "tech",
+  ).filter((s) => s.source === "talent" && !cfg.categories.some((c) => c.slug === s.slug));
   return (
     <div className="mx-auto max-w-2xl">
       <CustomerNav active="new" />
@@ -33,8 +46,9 @@ export default async function NewJobPostPage({
           <input id="category" name="category" required className="input" list="tech-role-suggestions" placeholder="e.g. Software Developer" autoComplete="off" />
           <datalist id="tech-role-suggestions">
             {cfg.categories.map((c) => <option key={c.slug} value={c.label} />)}
+            {customRoleOptions.map((s) => <option key={s.slug} value={s.label} />)}
           </datalist>
-          <p className="mt-1 text-xs text-slate-500">Start typing a role — suggestions are the tech roles on Localent. The role you pick is what talent search matches on.</p>
+          <p className="mt-1 text-xs text-slate-500">Start typing a role — suggestions are the tech roles on Localent, plus roles real talent already has. The role you pick is what talent search matches on — you can also type a role nobody has listed yet.</p>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <div><label className="label" htmlFor="employmentType">Employment type</label>

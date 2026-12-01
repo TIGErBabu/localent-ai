@@ -182,6 +182,56 @@ export function mergeTalentCategories(checked: string[], customRaw: string): str
   }
   return merged;
 }
+// ─── Fixes round: role typeahead suggestions ─────────────────────────────
+// The /jobs filter and the PillSearch bars are typeaheads now, not
+// dropdowns — a 15-item dropdown hides the roles that actually have
+// something behind them. Suggestions come only from live supply, in this
+// order: (1) roles/categories with OPEN jobs in the vertical, most open
+// first, with the count; (2) roles real VISIBLE talent profiles have
+// (same-vertical built-ins + truly custom roles only — a built-in slug of
+// another vertical never leaks across). Nothing with zero behind it is
+// ever suggested; free text that matches no role is still submittable —
+// it resolves to a slug that matches nothing, so the search shows the
+// honest empty state instead of silently clearing the filter.
+// Callers pass the vertical's open posts (already type-scoped) and the
+// viewer's visible talent profiles.
+export interface RoleTypeaheadSuggestion {
+  slug: string;
+  label: string;
+  openJobs: number;
+  source: "jobs" | "talent";
+}
+export function roleTypeaheadOptions(
+  posts: { category: string }[],
+  profiles: { categories: string[] }[],
+  vertical: Vertical,
+): RoleTypeaheadSuggestion[] {
+  const counts = new Map<string, number>();
+  for (const p of posts) counts.set(p.category, (counts.get(p.category) ?? 0) + 1);
+  const out: RoleTypeaheadSuggestion[] = [];
+  const seen = new Set<string>();
+  for (const [slug, n] of [...counts.entries()].sort(
+    (a, b) => b[1] - a[1] || categoryLabel(a[0]).localeCompare(categoryLabel(b[0])),
+  )) {
+    out.push({ slug, label: categoryLabel(slug), openJobs: n, source: "jobs" });
+    seen.add(slug);
+  }
+  const talent = new Set<string>();
+  for (const p of profiles) {
+    for (const s of p.categories) {
+      if (seen.has(s)) continue;
+      const builtIn = config.categories.find((x) => x.slug === s);
+      if (builtIn && builtIn.vertical !== vertical) continue;
+      talent.add(s);
+    }
+  }
+  for (const s of [...talent].sort((a, b) => categoryLabel(a).localeCompare(categoryLabel(b)))) {
+    out.push({ slug: s, label: categoryLabel(s), openJobs: 0, source: "talent" });
+    seen.add(s);
+  }
+  return out;
+}
+
 // Filter options for /talent and /jobs: ONLY live categories of the given
 // vertical (public surfaces never show intake-only categories), plus each
 // custom role actually used by a profile, once, sorted by label. With no

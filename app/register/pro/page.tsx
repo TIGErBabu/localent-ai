@@ -82,6 +82,11 @@ export default async function RegisterProPage({
               className="input"
             />
           </div>
+          <div>
+            <label className="label" htmlFor="pro-website">Website (optional)</label>
+            <input id="pro-website" name="website" type="text" inputMode="url" autoComplete="url" placeholder="e.g. yourbusiness.com" className="input" />
+            <p className="mt-1 text-xs text-slate-400">Shown on your storefront and listing cards so customers can find you — leave it blank if you don&apos;t have one.</p>
+          </div>
           <button type="submit" className="btn-action w-full">Create pro account</button>
         </form>
 

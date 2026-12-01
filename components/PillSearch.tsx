@@ -1,24 +1,29 @@
 // Phase E: one pill search bar per vertical landing — [what] | [where] |
 // [brand CTA], scoped to that vertical by construction (the form submits to
 // the vertical's search action with its type param fixed).
+// Fixes round: the category slot is the shared RoleTypeahead (datalist),
+// not a <select> — the same suggestions the /jobs filter shows, passed in
+// by the landing page (open posts + visible talent of the vertical).
 import { VERTICAL_META, type Vertical } from "@/lib/verticals";
-import { liveCategories, type Category } from "@/lib/config";
+import { categoryLabel, type RoleTypeaheadSuggestion } from "@/lib/config";
 import { SEARCH_SCOPES } from "@/lib/utils";
 import { Icon } from "@/components/ui";
+import RoleTypeahead from "@/components/RoleTypeahead";
 
 export default function PillSearch({
   vertical,
   defaultQ,
   defaultCategory,
   defaultScope,
+  roleOptions = [],
 }: {
   vertical: Vertical;
   defaultQ?: string;
   defaultCategory?: string;
   defaultScope?: string;
+  roleOptions?: RoleTypeaheadSuggestion[];
 }) {
   const meta = VERTICAL_META[vertical];
-  const cats: Category[] = liveCategories(vertical);
   return (
     <form
       method="GET"
@@ -42,26 +47,19 @@ export default function PillSearch({
         />
       </label>
       <div className="hidden w-px bg-slate-200 sm:block" aria-hidden />
-      {cats.length > 0 ? (
-        <>
-          <label className="flex items-center gap-2 px-3 py-2 sm:w-48">
-            <span className="sr-only">Category</span>
-            <select
-              name="category"
-              defaultValue={defaultCategory ?? ""}
-              className="w-full min-w-0 bg-transparent text-slate-700 focus:outline-none"
-            >
-              <option value="">All {meta.shortLabel} categories</option>
-              {cats.map((c) => (
-                <option key={c.slug} value={c.slug}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="hidden w-px bg-slate-200 sm:block" aria-hidden />
-        </>
-      ) : null}
+      <div className="flex items-center gap-2 px-3 py-2 sm:w-48">
+        <RoleTypeahead
+          id={`pill-category-${vertical}`}
+          name="category"
+          defaultSlug={defaultCategory ?? ""}
+          defaultLabel={defaultCategory ? categoryLabel(defaultCategory) : ""}
+          suggestions={roleOptions}
+          placeholder={`All ${meta.shortLabel} categories`}
+          inputClassName="w-full min-w-0 bg-transparent text-slate-700 placeholder-slate-400 focus:outline-none"
+          ariaLabel="Category"
+        />
+      </div>
+      <div className="hidden w-px bg-slate-200 sm:block" aria-hidden />
       <label className="flex items-center gap-2 px-3 py-2 sm:w-44">
         <Icon name="pin" className="h-5 w-5 shrink-0 text-slate-400" />
         <span className="sr-only">Where</span>

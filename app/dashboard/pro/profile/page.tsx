@@ -26,6 +26,11 @@ export default async function ProProfilePage({ searchParams }: { searchParams: P
       <form action={updateProfileAction} className="card mt-5 space-y-4 p-6">
         <div><label className="label" htmlFor="businessName">Business name</label><input id="businessName" name="businessName" className="input" defaultValue={p.businessName} /></div>
         <div><label className="label" htmlFor="bio">Bio</label><textarea id="bio" name="bio" rows={4} className="input" defaultValue={p.bio ?? ""} /></div>
+        <div>
+          <label className="label" htmlFor="website">Website</label>
+          <input id="website" name="website" type="text" inputMode="url" autoComplete="url" className="input" defaultValue={p.website ?? ""} placeholder="e.g. yourbusiness.com" />
+          <p className="mt-1 text-xs text-slate-400">Shown on your storefront and listing cards. Leave it blank to remove it.</p>
+        </div>
         <fieldset>
           <legend className="label">Skills</legend>
           <p className="mb-2 text-xs text-slate-500">Live trades first; early-access trades are intake tags — pick them and you will be matched first when that trade goes live.</p>

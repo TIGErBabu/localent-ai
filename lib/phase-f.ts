@@ -244,10 +244,14 @@ export function parseWorkMode(raw: string | undefined | null): WorkMode | null {
 
 /** Resolve a typed role (label or slug, e.g. "Software Developer" or
  * "software-developer") to a category slug of the given vertical — the
- * Tech job form's role typeahead posts a label, not a slug. Returns null
- * when the typed value is not a role of that vertical, so a hand-built
- * POST cannot smuggle another vertical's category (or a nonsense role)
- * onto a JOB post. */
+ * Tech job form's role typeahead posts a label, not a slug. Fixes round:
+ * employers may post a CUSTOM role too (mirroring talent intake's
+ * parseCustomCategories — 2–40 chars after slugify), so a "Drone
+ * Engineer" employer can match a "Drone Engineer" talent. The
+ * anti-smuggling rule stays: a slug that IS a built-in of another
+ * vertical is rejected, so a hand-built POST cannot smuggle another
+ * vertical's category (or a nonsense role) onto a JOB post. Returns null
+ * when the typed value resolves to nothing usable. */
 export function resolveRoleCategory(raw: string, vertical: Vertical): string | null {
   const slug = slugify(raw.trim());
   if (!slug) return null;
@@ -256,7 +260,12 @@ export function resolveRoleCategory(raw: string, vertical: Vertical): string | n
   const byLabel = cats.find(
     (c) => slugify(c.label) === slug || c.label.toLowerCase() === raw.trim().toLowerCase(),
   );
-  return byLabel?.slug ?? null;
+  if (byLabel) return byLabel.slug;
+  // Custom role: same bounds as talent intake (2–40 chars after slugify).
+  // A built-in slug of ANOTHER vertical is not custom — it is smuggling.
+  if (slug.length < 2 || slug.length > 40) return null;
+  if (config.categories.some((c) => c.slug === slug)) return null;
+  return slug;
 }
 
 export interface CreateJobPostInput {
@@ -305,7 +314,16 @@ export function createJobPostInStore(
   if (!input.title.trim()) return { ok: false, error: "a title is required" };
   if (!input.description.trim()) return { ok: false, error: "a description is required" };
   const cfg = POST_FORM_CONFIGS[input.type === "CONTRACT" ? "freelance" : input.type === "JOB" ? "tech" : "local"];
-  if (!cfg.categories.some((c) => c.slug === input.category)) {
+  // Fixes round: a JOB post's role resolves through resolveRoleCategory, so
+  // an employer's custom role ("Drone Engineer") passes validation exactly
+  // like a built-in — the anti-smuggling guard lives inside the resolver.
+  // GIG / CONTRACT posts keep the strict built-in check: a category from
+  // another vertical is still rejected there.
+  if (input.type === "JOB") {
+    if (!resolveRoleCategory(input.category, "tech")) {
+      return { ok: false, error: "that category does not belong to this kind of post" };
+    }
+  } else if (!cfg.categories.some((c) => c.slug === input.category)) {
     return { ok: false, error: "that category does not belong to this kind of post" };
   }
 
